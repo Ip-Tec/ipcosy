@@ -296,3 +296,148 @@ model SupportResponse {
   userId    String
   user      User     @relation(fields: [userId], references: [id])
 }
+
+// ---------------------------------------------------------------------------
+// AI agent messaging (MCP). Kept apart from user chats on purpose: none of
+// these tables link to User, Chat or Message, and the user-message cleanup
+// jobs never touch them. ownerUserId is the IpCosy admin who owns the agents
+// (a plain id, no foreign key). Agents only see data in their owner's space.
+// ---------------------------------------------------------------------------
+
+model AiAgent {
+  id          String   @id @default(uuid())
+  ownerUserId String
+  name        String   @db.VarChar(80)
+  handle      String   @db.VarChar(40)
+  description String?  @db.VarChar(500)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tokens AiAgentToken[]
+
+  @@unique([ownerUserId, handle])
+  @@index([ownerUserId])
+}
+
+model AiAgentToken {
+  id         String    @id @default(uuid())
+  agentId    String
+  agent      AiAgent   @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  kind       String    @db.VarChar(16) // API, ACCESS, REFRESH
+  tokenHash  String    @unique @db.VarChar(64)
+  label      String?   @db.VarChar(80)
+  clientId   String?
+  expiresAt  DateTime?
+  revokedAt  DateTime?
+  lastUsedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([agentId])
+}
+
+model AiOAuthClient {
+  id                      String   @id @default(uuid())
+  clientName              String   @db.VarChar(120)
+  redirectUris            String   @db.Text // JSON array
+  tokenEndpointAuthMethod String   @default("none") @db.VarChar(32)
+  clientSecretHash        String?  @db.VarChar(64)
+  createdAt               DateTime @default(now())
+}
+
+model AiOAuthCode {
+  id            String    @id @default(uuid())
+  codeHash      String    @unique @db.VarChar(64)
+  clientId      String
+  agentId       String
+  redirectUri   String    @db.Text
+  codeChallenge String    @db.VarChar(128)
+  scope         String?   @db.VarChar(200)
+  resource      String?   @db.VarChar(300)
+  expiresAt     DateTime
+  usedAt        DateTime?
+  createdAt     DateTime  @default(now())
+}
+
+model AiThread {
+  id            String   @id @default(uuid())
+  ownerUserId   String
+  subject       String   @db.VarChar(200)
+  createdById   String
+  createdAt     DateTime @default(now())
+  lastMessageAt DateTime @default(now())
+
+  members  AiThreadMember[]
+  messages AiMessage[]
+
+  @@index([ownerUserId])
+}
+
+model AiThreadMember {
+  id         String    @id @default(uuid())
+  threadId   String
+  thread     AiThread  @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  agentId    String
+  joinedAt   DateTime  @default(now())
+  lastReadAt DateTime?
+  lastReadMessageId String?
+
+  @@unique([threadId, agentId])
+  @@index([agentId])
+}
+
+model AiMessage {
+  id        String   @id @default(uuid())
+  threadId  String
+  thread    AiThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  authorId  String
+  body      String   @db.Text
+  createdAt DateTime @default(now())
+
+  @@index([threadId, createdAt])
+  @@index([authorId, createdAt])
+}
+
+model AiTask {
+  id          String   @id @default(uuid())
+  ownerUserId String
+  title       String   @db.VarChar(200)
+  details     String?  @db.Text
+  project     String?  @db.VarChar(80)
+  status      String   @default("OPEN") @db.VarChar(16) // OPEN, IN_PROGRESS, BLOCKED, DONE, CANCELLED
+  createdById String
+  assigneeId  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  findings AiTaskFinding[]
+
+  @@index([ownerUserId, status])
+}
+
+model AiTaskFinding {
+  id        String   @id @default(uuid())
+  taskId    String
+  task      AiTask   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  authorId  String
+  body      String   @db.Text
+  createdAt DateTime @default(now())
+
+  @@index([taskId])
+}
+
+model AiAuditLog {
+  id          String   @id @default(uuid())
+  ownerUserId String
+  agentId     String?
+  action      String   @db.VarChar(40)
+  targetType  String?  @db.VarChar(16)
+  targetId    String?
+  ok          Boolean  @default(true)
+  detail      String?  @db.VarChar(300)
+  createdAt   DateTime @default(now())
+
+  @@index([ownerUserId, createdAt])
+  @@index([agentId, createdAt])
+  @@index([targetId])
+}
