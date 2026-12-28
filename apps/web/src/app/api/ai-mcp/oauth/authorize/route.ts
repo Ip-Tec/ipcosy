@@ -1,0 +1,48 @@
+import { NextResponse } from "next/server";
+import { aiMcpEnabled, currentAdmin, getStore, notFound, publicOrigin } from "@/lib/ai-mcp/http.ts";
+import { approveAuthorization, OAuthError, readAuthorizeParams, redirectWith, validateAuthorizeRequest } from "@/lib/ai-mcp/oauth.ts";
+
+// Receives the admin's Approve or Deny from /ai-mcp/authorize.
+export async function POST(req: Request) {
+  if (!aiMcpEnabled()) return notFound();
+  const origin = publicOrigin(req);
+  // The form must come from IpCosy itself (the session cookie is SameSite=Lax as well).
+  const from = req.headers.get("origin");
+  if (from !== new URL(req.url).origin && from !== origin) {
+    return new NextResponse("Request blocked: it did not come from the IpCosy approval page.", { status: 403 });
+  }
+  const admin = await currentAdmin();
+  if (!admin) return new NextResponse("Only IpCosy admins can approve AI agents.", { status: 403 });
+
+  const form = await req.formData();
+  const field = (k: string) => {
+    const v = form.get(k);
+    return typeof v === "string" ? v : null;
+  };
+  const params = readAuthorizeParams(field);
+  const store = getStore();
+  const check = await validateAuthorizeRequest(store, params, origin);
+  if ("pageError" in check) return new NextResponse(check.pageError, { status: 400 });
+  if ("redirectError" in check) {
+    return NextResponse.redirect(redirectWith(params.redirect_uri, { error: check.redirectError, state: params.state, iss: origin }), 303);
+  }
+  if (field("decision") !== "approve") {
+    return NextResponse.redirect(redirectWith(params.redirect_uri, { error: "access_denied", state: params.state, iss: origin }), 303);
+  }
+  try {
+    const agentId = field("agentId");
+    const { redirect } = await approveAuthorization(store, {
+      ownerUserId: admin.userId,
+      params,
+      agentId: agentId && agentId !== "new" ? agentId : null,
+      newAgentName: field("newAgentName"),
+      issuer: origin,
+      now: new Date(),
+    });
+    return NextResponse.redirect(redirect, 303);
+  } catch (err) {
+    if (err instanceof OAuthError) return new NextResponse(err.message, { status: 400 });
+    console.error("[ai-mcp] approve failed", err instanceof Error ? err.message : err);
+    return new NextResponse("Something went wrong.", { status: 500 });
+  }
+}
