@@ -5,6 +5,7 @@ import { authOptions } from "@/lib/auth";
 import { SUPER_ADMIN_EMAILS } from "@/lib/constants";
 import { createPrismaStore } from "./prisma-store.ts";
 import type { AiStore } from "./types.ts";
+import { MAX_OAUTH_BODY_BYTES, parseFormBody, readLimitedText } from "./body.ts";
 
 // Helpers shared by the AI MCP route handlers.
 
@@ -47,18 +48,9 @@ export function notFound() {
   return new NextResponse("Not found", { status: 404 });
 }
 
-/** Reads a token-endpoint style body: form-encoded (standard) or JSON. */
+/** Reads a token-endpoint style body (form-encoded or JSON), capped at MAX_OAUTH_BODY_BYTES. */
 export async function readForm(req: Request): Promise<Record<string, string | undefined>> {
-  const type = req.headers.get("content-type") ?? "";
-  const out: Record<string, string | undefined> = {};
-  if (type.includes("application/json")) {
-    const body = await req.json().catch(() => ({}));
-    if (body && typeof body === "object") for (const [k, v] of Object.entries(body)) if (typeof v === "string") out[k] = v;
-    return out;
-  }
-  const params = new URLSearchParams(await req.text());
-  for (const [k, v] of params) out[k] = v;
-  return out;
+  return parseFormBody(await readLimitedText(req, MAX_OAUTH_BODY_BYTES), req.headers.get("content-type") ?? "");
 }
 
 /** The signed-in IpCosy admin (email on the super-admin list), or null. */

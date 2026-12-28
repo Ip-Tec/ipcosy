@@ -2,12 +2,12 @@ import { aiMcpEnabled, getStore, json, notFound, preflight, publicOrigin, CORS_H
 import { agentFromBearer, wwwAuthenticate } from "@/lib/ai-mcp/oauth.ts";
 import { createAiService } from "@/lib/ai-mcp/service.ts";
 import { handleMcpPost } from "@/lib/ai-mcp/mcp.ts";
+import { BodyTooLargeError, MAX_MCP_BODY_BYTES, readLimitedText } from "@/lib/ai-mcp/body.ts";
 
 // Remote MCP endpoint (Streamable HTTP, stateless, JSON responses).
 // Every request needs a bearer token for one AI agent.
 
 export const dynamic = "force-dynamic";
-const MAX_BODY_BYTES = 256 * 1024;
 
 export async function POST(req: Request) {
   if (!aiMcpEnabled()) return notFound();
@@ -22,8 +22,13 @@ export async function POST(req: Request) {
       { "WWW-Authenticate": wwwAuthenticate(origin, auth ? "invalid_token" : undefined) },
     );
   }
-  const raw = await req.text();
-  if (raw.length > MAX_BODY_BYTES) return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request too large" } }, 413);
+  let raw: string;
+  try {
+    raw = await readLimitedText(req, MAX_MCP_BODY_BYTES);
+  } catch (err) {
+    if (err instanceof BodyTooLargeError) return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request too large" } }, 413);
+    throw err;
+  }
   let body: unknown;
   try {
     body = JSON.parse(raw);

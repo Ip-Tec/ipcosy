@@ -122,6 +122,12 @@ export interface AiStore {
   createToken(data: { agentId: string; kind: TokenKind; tokenHash: string; label?: string | null; clientId?: string | null; expiresAt?: Date | null }): Promise<AgentToken>;
   findTokenByHash(tokenHash: string): Promise<AgentToken | null>;
   revokeToken(id: string, at: Date): Promise<void>;
+  /**
+   * Refresh-token rotation in one step: revokes the old token only if it is still
+   * active and, in the same transaction, stores the new ones. Returns false (and
+   * stores nothing) if another request already used the old token.
+   */
+  rotateToken(oldId: string, at: Date, newTokens: Array<{ agentId: string; kind: TokenKind; tokenHash: string; clientId: string | null; expiresAt: Date | null }>): Promise<boolean>;
   revokeAgentTokens(agentId: string, at: Date): Promise<number>;
   countActiveTokens(agentId: string, now: Date): Promise<number>;
   touchToken(id: string, at: Date): Promise<void>;
@@ -143,8 +149,10 @@ export interface AiStore {
   getMessage(id: string): Promise<Message | null>;
   listMessages(threadId: string, opts: { limit: number; before?: Date }): Promise<Message[]>;
   countUnread(threadId: string, agentId: string, since: Date | null): Promise<number>;
+  /** Unread messages across ALL of the agent's threads (no thread cap). */
   listUnread(agentId: string, limit: number): Promise<Message[]>;
   markRead(threadId: string, agentId: string, messageId: string, at: Date): Promise<void>;
+  /** Text search across ALL of the agent's threads (no thread cap). */
   searchMessages(agentId: string, query: string, limit: number): Promise<Message[]>;
   countMessagesBy(authorId: string, since: Date): Promise<number>;
 

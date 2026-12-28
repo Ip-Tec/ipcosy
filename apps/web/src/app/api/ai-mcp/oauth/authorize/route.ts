@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { aiMcpEnabled, currentAdmin, getStore, notFound, publicOrigin } from "@/lib/ai-mcp/http.ts";
+import { aiMcpEnabled, currentAdmin, getStore, notFound, publicOrigin, readForm } from "@/lib/ai-mcp/http.ts";
+import { BodyTooLargeError } from "@/lib/ai-mcp/body.ts";
 import { approveAuthorization, OAuthError, readAuthorizeParams, redirectWith, validateAuthorizeRequest } from "@/lib/ai-mcp/oauth.ts";
 
 // Receives the admin's Approve or Deny from /ai-mcp/authorize.
@@ -14,11 +15,14 @@ export async function POST(req: Request) {
   const admin = await currentAdmin();
   if (!admin) return new NextResponse("Only IpCosy admins can approve AI agents.", { status: 403 });
 
-  const form = await req.formData();
-  const field = (k: string) => {
-    const v = form.get(k);
-    return typeof v === "string" ? v : null;
-  };
+  let form: Record<string, string | undefined>;
+  try {
+    form = await readForm(req);
+  } catch (err) {
+    if (err instanceof BodyTooLargeError) return new NextResponse("Request too large.", { status: 413 });
+    throw err;
+  }
+  const field = (k: string) => form[k] ?? null;
   const params = readAuthorizeParams(field);
   const store = getStore();
   const check = await validateAuthorizeRequest(store, params, origin);

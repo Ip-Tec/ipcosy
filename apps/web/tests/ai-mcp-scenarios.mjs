@@ -221,4 +221,84 @@ export function scenarios(test, makeStore) {
     await store.revokeAgentTokens(claude.id, now);
     assert.equal(await agentFromBearer(store, `Bearer ${token}`, now), null);
   });
+
+  test('refresh token rotation: two racing refreshes, only one wins', async () => {
+    const { store, owner, chatgpt } = await setup(makeStore);
+    const now = new Date();
+    const { reg, tokens } = await connect(store, owner, chatgpt.id, now);
+    const form = { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: reg.client_id };
+    const results = await Promise.allSettled([exchangeToken(store, form, null, now), exchangeToken(store, form, null, now), exchangeToken(store, form, null, now)]);
+    assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1, JSON.stringify(results.map((r) => r.status)));
+    for (const r of results.filter((r) => r.status === 'rejected')) assert.match(String(r.reason), /invalid or expired/);
+    assert.equal(await store.countActiveTokens(chatgpt.id, now), 1, 'exactly one live refresh token remains');
+  });
+
+  test('OAuth scope must be the supported one', async () => {
+    const { store } = await setup(makeStore);
+    const reg = await registerClient(store, { redirect_uris: ['https://example.org/cb'] }, new Date());
+    const base = { client_id: reg.client_id, redirect_uri: 'https://example.org/cb', response_type: 'code', code_challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM', code_challenge_method: 'S256', state: 's', resource: null };
+    assert.ok((await validateAuthorizeRequest(store, { ...base, scope: 'agent' }, ORIGIN)).client);
+    assert.ok(!(await validateAuthorizeRequest(store, { ...base, scope: null }, ORIGIN)).redirectError);
+    assert.equal((await validateAuthorizeRequest(store, { ...base, scope: 'agent admin' }, ORIGIN)).redirectError, 'invalid_scope');
+    assert.equal((await validateAuthorizeRequest(store, { ...base, scope: 'openid' }, ORIGIN)).redirectError, 'invalid_scope');
+  });
+
+  test('OAuth isolation across owners, clients, and disabled or signed-out agents', async () => {
+    const { store, owner, chatgpt, outsider } = await setup(makeStore);
+    const now = new Date();
+    // An admin can only approve as an agent in their own workspace.
+    const reg = await registerClient(store, { redirect_uris: ['https://a.example/cb'] }, now);
+    const { params, verifier } = authorizeParams(reg);
+    await assert.rejects(approveAuthorization(store, { ownerUserId: owner, params, agentId: outsider.id, issuer: ORIGIN, now }), /active agents/);
+    await assert.rejects(approveAuthorization(store, { ownerUserId: outsider.ownerUserId, params, agentId: chatgpt.id, issuer: ORIGIN, now }), /active agents/);
+    // A code issued to one client can't be redeemed by another.
+    const other = await registerClient(store, { redirect_uris: ['https://a.example/cb'] }, now);
+    const { redirect } = await approveAuthorization(store, { ownerUserId: owner, params, agentId: chatgpt.id, issuer: ORIGIN, now });
+    const code = new URL(redirect).searchParams.get('code');
+    await assert.rejects(exchangeToken(store, { grant_type: 'authorization_code', code, redirect_uri: params.redirect_uri, client_id: other.client_id, code_verifier: verifier }, null, now), /invalid, used or expired/);
+    // A refresh token only works for the client it was issued to.
+    const { reg: reg2, tokens } = await connect(store, owner, chatgpt.id, now);
+    const reg3 = await registerClient(store, { redirect_uris: ['https://b.example/cb'] }, now);
+    await assert.rejects(exchangeToken(store, { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: reg3.client_id }, null, now), /invalid or expired/);
+    // Disabling the agent stops new codes, refreshes and access tokens.
+    const pending = await approveAuthorization(store, { ownerUserId: owner, params, agentId: chatgpt.id, issuer: ORIGIN, now });
+    await store.setAgentActive(chatgpt.id, false);
+    await assert.rejects(exchangeToken(store, { grant_type: 'authorization_code', code: new URL(pending.redirect).searchParams.get('code'), redirect_uri: params.redirect_uri, client_id: reg.client_id, code_verifier: verifier }, null, now), /disabled/);
+    await assert.rejects(exchangeToken(store, { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: reg2.client_id }, null, now), /disabled/);
+    assert.equal(await agentFromBearer(store, `Bearer ${tokens.access_token}`, now), null);
+    await assert.rejects(approveAuthorization(store, { ownerUserId: owner, params, agentId: chatgpt.id, issuer: ORIGIN, now }), /active agents/);
+    // Re-enabled but signed out everywhere: old tokens stay dead.
+    await store.setAgentActive(chatgpt.id, true);
+    await store.revokeAgentTokens(chatgpt.id, now);
+    await assert.rejects(exchangeToken(store, { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: reg2.client_id }, null, now), /invalid or expired/);
+    assert.equal(await agentFromBearer(store, `Bearer ${tokens.access_token}`, now), null);
+  });
+
+  test('inbox and search cover every thread, not just the newest 200', async () => {
+    const { store, claude, chatgpt, call } = await setup(makeStore);
+    const t0 = Date.parse('2027-01-01T00:00:00Z');
+    for (let i = 0; i < 205; i++) {
+      await store.createThread({ ownerUserId: claude.ownerUserId, subject: `T${i}`, createdById: claude.id, memberIds: [claude.id, chatgpt.id], body: i === 0 ? 'oldest zebra note' : `msg ${i}`, at: new Date(t0 + i * 1000) });
+    }
+    const inbox = await call(chatgpt, 'check_inbox', { limit: 50 });
+    assert.equal(inbox.data.messages[0].threadSubject, 'T0', 'oldest unread thread is still found');
+    const found = await call(chatgpt, 'search_messages', { query: 'zebra' });
+    assert.equal(found.data.messages.length, 1);
+    assert.equal((await call(chatgpt, 'search_messages', { query: '100%' })).data.messages.length, 0, 'LIKE wildcards are escaped');
+  });
+}
+
+function authorizeParams(reg) {
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const params = readAuthorizeParams((k) => ({ client_id: reg.client_id, redirect_uri: reg.redirect_uris[0], response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', state: 'st' })[k] ?? null);
+  return { params, verifier };
+}
+
+async function connect(store, owner, agentId, now) {
+  const reg = await registerClient(store, { redirect_uris: ['https://c.example/cb'] }, now);
+  const { params, verifier } = authorizeParams(reg);
+  const { redirect } = await approveAuthorization(store, { ownerUserId: owner, params, agentId, issuer: ORIGIN, now });
+  const tokens = await exchangeToken(store, { grant_type: 'authorization_code', code: new URL(redirect).searchParams.get('code'), redirect_uri: params.redirect_uri, client_id: reg.client_id, code_verifier: verifier }, null, now);
+  return { reg, tokens };
 }

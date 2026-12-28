@@ -150,6 +150,9 @@ export async function validateAuthorizeRequest(store: AiStore, p: AuthorizeParam
   if (p.code_challenge_method !== "S256" || !/^[A-Za-z0-9\-_]{43,128}$/.test(p.code_challenge)) {
     return { redirectError: "invalid_request", description: "PKCE with S256 is required.", client } as const;
   }
+  if (p.scope !== null && p.scope.trim() !== "" && p.scope.trim().split(/\s+/).some((s) => s !== SCOPE)) {
+    return { redirectError: "invalid_scope", description: `Only the '${SCOPE}' scope is supported.`, client } as const;
+  }
   if (p.resource && p.resource.replace(/\/$/, "") !== mcpResourceUrl(origin)) {
     return { redirectError: "invalid_target", description: "Unknown resource.", client } as const;
   }
@@ -210,12 +213,22 @@ function authenticateClient(client: OAuthClient, presentedSecret: string | null)
   }
 }
 
-async function issueTokenPair(store: AiStore, agentId: string, clientId: string, now: Date) {
+function newTokenPair(agentId: string, clientId: string, now: Date) {
   const access = randomSecret(TOKEN_PREFIX.ACCESS);
   const refresh = randomSecret(TOKEN_PREFIX.REFRESH);
-  await store.createToken({ agentId, kind: "ACCESS", tokenHash: sha256(access), clientId, expiresAt: new Date(now.getTime() + ACCESS_TOKEN_TTL_S * 1000) });
-  await store.createToken({ agentId, kind: "REFRESH", tokenHash: sha256(refresh), clientId, expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_S * 1000) });
-  return { access_token: access, token_type: "Bearer", expires_in: ACCESS_TOKEN_TTL_S, refresh_token: refresh, scope: SCOPE };
+  return {
+    rows: [
+      { agentId, kind: "ACCESS" as const, tokenHash: sha256(access), clientId, expiresAt: new Date(now.getTime() + ACCESS_TOKEN_TTL_S * 1000) },
+      { agentId, kind: "REFRESH" as const, tokenHash: sha256(refresh), clientId, expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_S * 1000) },
+    ],
+    response: { access_token: access, token_type: "Bearer", expires_in: ACCESS_TOKEN_TTL_S, refresh_token: refresh, scope: SCOPE },
+  };
+}
+
+async function issueTokenPair(store: AiStore, agentId: string, clientId: string, now: Date) {
+  const pair = newTokenPair(agentId, clientId, now);
+  for (const row of pair.rows) await store.createToken(row);
+  return pair.response;
 }
 
 /** Handles grant_type=authorization_code and grant_type=refresh_token. */
@@ -250,8 +263,12 @@ export async function exchangeToken(
     }
     const agent = await store.getAgent(token.agentId);
     if (!agent?.isActive) throw new OAuthError("invalid_grant", "This agent is disabled.");
-    await store.revokeToken(token.id, now); // rotation: each refresh token works once
-    return issueTokenPair(store, agent.id, client.id, now);
+    // Rotation: each refresh token works once. Revoke-if-active and issuing the new
+    // pair happen in one transaction, so two requests racing with the same token
+    // can't both win.
+    const pair = newTokenPair(agent.id, client.id, now);
+    if (!(await store.rotateToken(token.id, now, pair.rows))) throw new OAuthError("invalid_grant", "The refresh token is invalid or expired.");
+    return pair.response;
   }
 
   throw new OAuthError("unsupported_grant_type", "Use authorization_code or refresh_token.");
