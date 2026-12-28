@@ -1,0 +1,31 @@
+{
+  "name": "@ipcosy/ai-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -p 3001",
+    "build": "next build",
+    "start": "next start -p 3001",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test --test-concurrency=1 test/*.test.ts",
+    "agents": "tsx scripts/agents.ts",
+    "db:generate": "prisma generate",
+    "db:migrate:deploy": "prisma migrate deploy"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@prisma/adapter-mariadb": "6.19.1",
+    "@prisma/client": "6.19.1",
+    "next": "16.1.1",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "prisma": "6.19.1",
+    "tsx": "^4.19.0",
+    "typescript": "^5"
+  }
+}
