@@ -1,0 +1,175 @@
+// In-memory AiStore for tests. Mirrors prisma-store.ts behaviour.
+import { randomUUID } from "node:crypto";
+import type { AiStore, Agent, AgentToken, AuditEntry, Finding, Message, OAuthClient, OAuthCode, Task, Thread, ThreadMember } from "../../src/lib/ai-mcp/types.ts";
+
+export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> } {
+  const agents: Agent[] = [];
+  const tokens: AgentToken[] = [];
+  const clients: OAuthClient[] = [];
+  const codes: OAuthCode[] = [];
+  const threads: Thread[] = [];
+  const members: ThreadMember[] = [];
+  const messages: Message[] = [];
+  const tasks: Task[] = [];
+  const findings: Finding[] = [];
+  const audit: AuditEntry[] = [];
+  const byTime = <T extends { createdAt: Date; id: string }>(a: T, b: T) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id);
+  const memberThreads = (agentId: string) => members.filter((m) => m.agentId === agentId);
+
+  return {
+    _db: { agents, tokens, clients, codes, threads, members, messages, tasks, findings, audit },
+    async createAgent(d) {
+      const a = { id: randomUUID(), ...d, isActive: true, createdAt: new Date() };
+      agents.push(a);
+      return a;
+    },
+    async getAgent(id) {
+      return agents.find((a) => a.id === id) ?? null;
+    },
+    async findAgentByHandle(owner, handle) {
+      return agents.find((a) => a.ownerUserId === owner && a.handle === handle) ?? null;
+    },
+    async listAgents(owner, opts) {
+      return agents.filter((a) => a.ownerUserId === owner && (!opts?.activeOnly || a.isActive));
+    },
+    async setAgentActive(id, isActive) {
+      const a = agents.find((x) => x.id === id);
+      if (a) a.isActive = isActive;
+    },
+    async createToken(d) {
+      const t = { id: randomUUID(), agentId: d.agentId, kind: d.kind, tokenHash: d.tokenHash, label: d.label ?? null, clientId: d.clientId ?? null, expiresAt: d.expiresAt ?? null, revokedAt: null, createdAt: new Date() };
+      tokens.push(t);
+      return t;
+    },
+    async findTokenByHash(h) {
+      return tokens.find((t) => t.tokenHash === h) ?? null;
+    },
+    async revokeToken(id, at) {
+      const t = tokens.find((x) => x.id === id);
+      if (t && !t.revokedAt) t.revokedAt = at;
+    },
+    async revokeAgentTokens(agentId, at) {
+      let n = 0;
+      for (const t of tokens) if (t.agentId === agentId && !t.revokedAt) { t.revokedAt = at; n++; }
+      return n;
+    },
+    async countActiveTokens(agentId, now) {
+      return tokens.filter((t) => t.agentId === agentId && !t.revokedAt && (t.kind === "API" || t.kind === "REFRESH") && (!t.expiresAt || t.expiresAt > now)).length;
+    },
+    async touchToken() {},
+    async createClient(d) {
+      const c = { id: randomUUID(), ...d, createdAt: new Date() };
+      clients.push(c);
+      return c;
+    },
+    async getClient(id) {
+      return clients.find((c) => c.id === id) ?? null;
+    },
+    async countClientsSince(since) {
+      return clients.filter((c) => c.createdAt > since).length;
+    },
+    async createCode(d) {
+      const c = { id: randomUUID(), ...d, usedAt: null };
+      codes.push(c);
+      return c;
+    },
+    async consumeCode(h, at) {
+      const c = codes.find((x) => x.codeHash === h && !x.usedAt);
+      if (!c) return null;
+      c.usedAt = at;
+      return c;
+    },
+    async createThread({ ownerUserId, subject, createdById, memberIds, body, at }) {
+      const thread = { id: randomUUID(), ownerUserId, subject, createdById, createdAt: at, lastMessageAt: at };
+      threads.push(thread);
+      for (const agentId of memberIds) members.push({ threadId: thread.id, agentId, joinedAt: at, lastReadAt: null, lastReadMessageId: null });
+      const message = { id: randomUUID(), threadId: thread.id, authorId: createdById, body, createdAt: at };
+      messages.push(message);
+      return { thread, message };
+    },
+    async getThread(id) {
+      return threads.find((t) => t.id === id) ?? null;
+    },
+    async getMembers(threadId) {
+      return members.filter((m) => m.threadId === threadId);
+    },
+    async listThreadsForAgent(agentId, limit) {
+      const ids = new Set(memberThreads(agentId).map((m) => m.threadId));
+      return threads.filter((t) => ids.has(t.id)).sort((a, b) => b.lastMessageAt.getTime() - a.lastMessageAt.getTime()).slice(0, limit);
+    },
+    async addMessage({ threadId, authorId, body, at }) {
+      const m = { id: randomUUID(), threadId, authorId, body, createdAt: at };
+      messages.push(m);
+      const t = threads.find((x) => x.id === threadId);
+      if (t) t.lastMessageAt = at;
+      return m;
+    },
+    async getMessage(id) {
+      return messages.find((m) => m.id === id) ?? null;
+    },
+    async listMessages(threadId, { limit, before }) {
+      const rows = messages.filter((m) => m.threadId === threadId && (!before || m.createdAt < before)).sort(byTime);
+      return rows.slice(Math.max(0, rows.length - limit));
+    },
+    async countUnread(threadId, agentId, since) {
+      return messages.filter((m) => m.threadId === threadId && m.authorId !== agentId && (!since || m.createdAt > since)).length;
+    },
+    async listUnread(agentId, limit) {
+      const ms = memberThreads(agentId);
+      return messages
+        .filter((m) => m.authorId !== agentId && ms.some((x) => x.threadId === m.threadId && (!x.lastReadAt || m.createdAt > x.lastReadAt)))
+        .sort(byTime)
+        .slice(0, limit);
+    },
+    async markRead(threadId, agentId, messageId, at) {
+      const m = members.find((x) => x.threadId === threadId && x.agentId === agentId);
+      if (m && (!m.lastReadAt || m.lastReadAt <= at)) { m.lastReadAt = at; m.lastReadMessageId = messageId; }
+    },
+    async searchMessages(agentId, q, limit) {
+      const ids = new Set(memberThreads(agentId).map((m) => m.threadId));
+      return messages.filter((m) => ids.has(m.threadId) && m.body.toLowerCase().includes(q.toLowerCase())).sort(byTime).reverse().slice(0, limit);
+    },
+    async countMessagesBy(authorId, since) {
+      return messages.filter((m) => m.authorId === authorId && m.createdAt > since).length;
+    },
+    async createTask(d) {
+      const t = { id: randomUUID(), ...d, createdAt: new Date(), updatedAt: new Date() };
+      tasks.push(t);
+      return t;
+    },
+    async getTask(id) {
+      return tasks.find((t) => t.id === id) ?? null;
+    },
+    async updateTask(id, d) {
+      const t = tasks.find((x) => x.id === id)!;
+      Object.assign(t, d, { updatedAt: new Date() });
+      return t;
+    },
+    async listTasks(owner, f) {
+      return tasks
+        .filter((t) => t.ownerUserId === owner && (!f.project || t.project === f.project) && (!f.status || t.status === f.status) && (!f.assigneeId || t.assigneeId === f.assigneeId))
+        .slice(0, f.limit);
+    },
+    async addFinding(d) {
+      const f = { id: randomUUID(), ...d, createdAt: new Date() };
+      findings.push(f);
+      return f;
+    },
+    async listFindings(taskId, limit) {
+      const rows = findings.filter((f) => f.taskId === taskId);
+      return rows.slice(Math.max(0, rows.length - limit));
+    },
+    async logAudit(e) {
+      audit.push({ id: randomUUID(), ...e, createdAt: new Date() });
+    },
+    async countAudit(agentId, since) {
+      return audit.filter((a) => a.agentId === agentId && a.createdAt > since).length;
+    },
+    async searchAudit(owner, f) {
+      return audit
+        .filter((a) => a.ownerUserId === owner && ((f.agentIds?.includes(a.agentId ?? "") ?? false) || (f.targetIds?.includes(a.targetId ?? "") ?? false)) && (!f.action || a.action === f.action))
+        .reverse()
+        .slice(0, f.limit);
+    },
+  };
+}
