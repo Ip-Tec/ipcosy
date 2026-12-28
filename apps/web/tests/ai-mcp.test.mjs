@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { scenarios } from './ai-mcp-scenarios.mjs';
 import { createMemoryStore } from './helpers/ai-memory-store.ts';
 import { isAllowedRedirectUri, toHandle, verifyPkce } from '../src/lib/ai-mcp/crypto.ts';
+import { readLimitedText, parseFormBody, BodyTooLargeError } from '../src/lib/ai-mcp/body.ts';
 import { authorizationServerMetadata, protectedResourceMetadata, wwwAuthenticate, parseBasicAuth } from '../src/lib/ai-mcp/oauth.ts';
 
 scenarios(test, async () => createMemoryStore());
@@ -31,4 +32,15 @@ test('OAuth discovery metadata points at this server', () => {
   assert.deepEqual(pr.authorization_servers, [o]);
   assert.match(wwwAuthenticate(o, 'invalid_token'), /^Bearer resource_metadata="https:\/\/ipcosy\.vercel\.app\/\.well-known\/oauth-protected-resource\/api\/mcp".*error="invalid_token"$/);
   assert.deepEqual(parseBasicAuth('Basic ' + Buffer.from('abc:s%3Acret').toString('base64')), { clientId: 'abc', secret: 's:cret' });
+});
+
+test('body caps count bytes, not characters', async () => {
+  const post = (body, headers = {}) => new Request('http://x.test/', { method: 'POST', body, headers });
+  assert.equal(await readLimitedText(post('é'.repeat(5)), 10), 'é'.repeat(5)); // 10 bytes
+  await assert.rejects(readLimitedText(post('é'.repeat(6)), 10), BodyTooLargeError); // 6 characters, 12 bytes
+  await assert.rejects(readLimitedText(post('😀'.repeat(3)), 10), BodyTooLargeError); // 3 characters, 12 bytes
+  await assert.rejects(readLimitedText(post('ok', { 'content-length': '999999' }), 10), BodyTooLargeError);
+  assert.deepEqual(parseFormBody('a=1&b=%C3%A9', 'application/x-www-form-urlencoded'), { a: '1', b: 'é' });
+  assert.deepEqual(parseFormBody('{"a":"1","n":2}', 'application/json'), { a: '1' });
+  assert.deepEqual(parseFormBody('not json', 'application/json'), {});
 });
