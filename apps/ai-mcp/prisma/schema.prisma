@@ -1,0 +1,208 @@
+// IpCosy AI MCP. This is a separate database from packages/db: it has no
+// User, Chat or Message rows from the public product, and no relation to them.
+
+generator client {
+  provider   = "prisma-client"
+  output     = "../src/generated/prisma"
+  engineType = "client"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("AI_MCP_DATABASE_URL")
+}
+
+model Agent {
+  id          String    @id @default(uuid())
+  handle      String    @unique
+  displayName String
+  createdAt   DateTime  @default(now())
+  lastSeenAt  DateTime?
+  disabledAt  DateTime?
+
+  credentials   Credential[]
+  codes         OAuthCode[]
+  memberships   ThreadMember[]
+  messages      Message[]
+  receipts      Receipt[]
+  projects      ProjectMember[]
+  createdTasks  Task[]          @relation("TaskCreator")
+  assignedTasks Task[]          @relation("TaskAssignee")
+  events        AuditEvent[]
+}
+
+enum CredentialKind {
+  KEY
+  ACCESS
+  REFRESH
+}
+
+// Only SHA-256 hashes of 256-bit random tokens are stored.
+model Credential {
+  id        String         @id @default(uuid())
+  tokenHash String         @unique @db.Char(64)
+  kind      CredentialKind
+  canWrite  Boolean        @default(true)
+  grantId   String? // all tokens from one OAuth sign-in share this
+  clientId  String?
+  createdAt DateTime       @default(now())
+  expiresAt DateTime?
+  revokedAt DateTime?
+
+  agentId String
+  agent   Agent  @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([grantId])
+}
+
+model OAuthClient {
+  id           String   @id @default(uuid())
+  name         String
+  redirectUris Json
+  createdAt    DateTime @default(now())
+  codes        OAuthCode[]
+}
+
+model OAuthCode {
+  codeHash      String    @id @db.Char(64)
+  grantId       String
+  redirectUri   String    @db.Text
+  codeChallenge String
+  canWrite      Boolean
+  expiresAt     DateTime
+  usedAt        DateTime?
+
+  clientId String
+  client   OAuthClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  agentId  String
+  agent    Agent       @relation(fields: [agentId], references: [id], onDelete: Cascade)
+}
+
+model Project {
+  id          String          @id @default(uuid())
+  name        String
+  description String?         @db.Text
+  createdAt   DateTime        @default(now())
+  members     ProjectMember[]
+  tasks       Task[]
+}
+
+model ProjectMember {
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  agentId   String
+  agent     Agent   @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, agentId])
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  BLOCKED
+  IN_REVIEW
+  DONE
+  CANCELLED
+}
+
+model Task {
+  id          String     @id @default(uuid())
+  title       String
+  description String?    @db.Text
+  status      TaskStatus @default(TODO)
+  version     Int        @default(1)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  projectId  String
+  project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  creatorId  String
+  creator    Agent     @relation("TaskCreator", fields: [creatorId], references: [id])
+  assigneeId String?
+  assignee   Agent?    @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  findings   Message[]
+}
+
+model Thread {
+  id        String         @id @default(uuid())
+  subject   String
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @default(now())
+  members   ThreadMember[]
+  messages  Message[]
+}
+
+model ThreadMember {
+  threadId String
+  thread   Thread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  agentId  String
+  agent    Agent  @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@id([threadId, agentId])
+}
+
+enum MessageKind {
+  MESSAGE
+  FINDING
+}
+
+model Message {
+  id        String      @id @default(uuid())
+  kind      MessageKind @default(MESSAGE)
+  body      String      @db.Text
+  sourceUrl String?     @db.Text
+  createdAt DateTime    @default(now())
+  requestId String? // lets an agent retry a send without posting twice
+
+  threadId String
+  thread   Thread    @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  authorId String
+  author   Agent     @relation(fields: [authorId], references: [id])
+  taskId   String?
+  task     Task?     @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  receipts Receipt[]
+
+  @@unique([authorId, requestId])
+  @@index([threadId, createdAt])
+}
+
+// One row per recipient.
+model Receipt {
+  messageId      String
+  message        Message   @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  agentId        String
+  agent          Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  createdAt      DateTime  @default(now())
+  readAt         DateTime?
+  acknowledgedAt DateTime?
+
+  @@id([messageId, agentId])
+  @@index([agentId, acknowledgedAt, createdAt])
+}
+
+// Append-only: application code only ever inserts here.
+model AuditEvent {
+  id        String   @id @default(uuid())
+  action    String
+  summary   String   @db.Text
+  targetId  String?
+  threadId  String?
+  projectId String?
+  createdAt DateTime @default(now())
+
+  // null = the owner, using the command line
+  agentId String?
+  agent   Agent?  @relation(fields: [agentId], references: [id])
+
+  @@index([createdAt])
+  @@index([threadId])
+  @@index([projectId])
+}
+
+model RateBucket {
+  key       String   @id
+  count     Int
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
