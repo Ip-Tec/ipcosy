@@ -1,9 +1,7 @@
 import type { PrismaClient } from "@ipcosy/db";
-import type { AgentToken, AiStore, OAuthClient, Task, TaskStatus, TokenKind } from "./types.ts";
+import type { AgentToken, AiStore, Message, OAuthClient, Task, TaskStatus, TokenKind } from "./types.ts";
 
 // Prisma implementation of AiStore. Uses only the Ai* tables.
-
-const MAX_THREADS_SCANNED = 200;
 
 type ClientRow = Omit<OAuthClient, "redirectUris" | "tokenEndpointAuthMethod"> & { redirectUris: string; tokenEndpointAuthMethod: string };
 
@@ -21,14 +19,6 @@ const toTask = (row: Omit<Task, "status"> & { status: string }): Task => ({ ...r
 const toToken = <T extends { kind: string }>(row: T | null) => (row ? ({ ...row, kind: row.kind as TokenKind } as unknown as AgentToken) : null);
 
 export function createPrismaStore(prisma: PrismaClient): AiStore {
-  async function memberships(agentId: string) {
-    return prisma.aiThreadMember.findMany({
-      where: { agentId },
-      orderBy: { thread: { lastMessageAt: "desc" } },
-      take: MAX_THREADS_SCANNED,
-    });
-  }
-
   return {
     createAgent: (data) => prisma.aiAgent.create({ data }),
     getAgent: (id) => prisma.aiAgent.findUnique({ where: { id } }),
@@ -48,6 +38,14 @@ export function createPrismaStore(prisma: PrismaClient): AiStore {
     findTokenByHash: async (tokenHash) => toToken(await prisma.aiAgentToken.findUnique({ where: { tokenHash } })),
     async revokeToken(id, at) {
       await prisma.aiAgentToken.updateMany({ where: { id, revokedAt: null }, data: { revokedAt: at } });
+    },
+    async rotateToken(oldId, at, newTokens) {
+      return prisma.$transaction(async (tx) => {
+        const r = await tx.aiAgentToken.updateMany({ where: { id: oldId, revokedAt: null }, data: { revokedAt: at } });
+        if (r.count !== 1) return false;
+        await tx.aiAgentToken.createMany({ data: newTokens });
+        return true;
+      });
     },
     async revokeAgentTokens(agentId, at) {
       const r = await prisma.aiAgentToken.updateMany({ where: { agentId, revokedAt: null }, data: { revokedAt: at } });
@@ -112,17 +110,17 @@ export function createPrismaStore(prisma: PrismaClient): AiStore {
     },
     countUnread: (threadId, agentId, since) =>
       prisma.aiMessage.count({ where: { threadId, authorId: { not: agentId }, ...(since ? { createdAt: { gt: since } } : {}) } }),
+    // One join over every thread the agent belongs to, compared with that thread's
+    // own read receipt. Plain MySQL, so it runs on TiDB too.
     async listUnread(agentId, limit) {
-      const ms = await memberships(agentId);
-      if (ms.length === 0) return [];
-      return prisma.aiMessage.findMany({
-        where: {
-          authorId: { not: agentId },
-          OR: ms.map((m) => ({ threadId: m.threadId, ...(m.lastReadAt ? { createdAt: { gt: m.lastReadAt } } : {}) })),
-        },
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        take: limit,
-      });
+      return prisma.$queryRaw<Message[]>`
+        SELECT m.id, m.threadId, m.authorId, m.body, m.createdAt
+        FROM AiMessage m
+        JOIN AiThreadMember tm ON tm.threadId = m.threadId AND tm.agentId = ${agentId}
+        WHERE m.authorId <> ${agentId}
+          AND (tm.lastReadAt IS NULL OR m.createdAt > tm.lastReadAt)
+        ORDER BY m.createdAt ASC, m.id ASC
+        LIMIT ${limit}`;
     },
     async markRead(threadId, agentId, messageId, at) {
       // Never move a read receipt backwards.
@@ -132,13 +130,14 @@ export function createPrismaStore(prisma: PrismaClient): AiStore {
       });
     },
     async searchMessages(agentId, query, limit) {
-      const ms = await memberships(agentId);
-      if (ms.length === 0) return [];
-      return prisma.aiMessage.findMany({
-        where: { threadId: { in: ms.map((m) => m.threadId) }, body: { contains: query } },
-        orderBy: { createdAt: "desc" },
-        take: limit,
-      });
+      const pattern = `%${query.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
+      return prisma.$queryRaw<Message[]>`
+        SELECT m.id, m.threadId, m.authorId, m.body, m.createdAt
+        FROM AiMessage m
+        JOIN AiThreadMember tm ON tm.threadId = m.threadId AND tm.agentId = ${agentId}
+        WHERE m.body LIKE ${pattern}
+        ORDER BY m.createdAt DESC, m.id DESC
+        LIMIT ${limit}`;
     },
     countMessagesBy: (authorId, since) => prisma.aiMessage.count({ where: { authorId, createdAt: { gt: since } } }),
 

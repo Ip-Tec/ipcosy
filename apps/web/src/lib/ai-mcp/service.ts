@@ -246,7 +246,8 @@ export const TOOL_DEFINITIONS: Array<{
   {
     name: "get_audit_log",
     title: "Audit log",
-    description: "Searchable record of actions on your threads and workspace tasks (no message text).",
+    description:
+      "Searchable record of actions on your threads and workspace tasks (no message text). Without targetId it covers your own actions and your 200 most recently active threads and tasks.",
     inputSchema: {
       type: "object",
       properties: { action: str("Tool name to filter by"), targetId: str("Thread, task or message id"), limit: lim(50, 100) },
@@ -256,6 +257,7 @@ export const TOOL_DEFINITIONS: Array<{
   },
 ];
 
+const AUDIT_SCOPE_LIMIT = 200;
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 const UUIDISH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -526,16 +528,22 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
     },
 
     async get_audit_log(agent, args: z.infer<typeof schemas.get_audit_log>) {
-      const threads = await store.listThreadsForAgent(agent.id, 200);
-      const tasks = await store.listTasks(agent.ownerUserId, { limit: 200 });
-      const visible = new Set([...threads.map((t) => t.id), ...tasks.map((t) => t.id)]);
-      if (args.targetId && !visible.has(args.targetId)) return { data: { entries: [] } };
-      const entries = await store.searchAudit(agent.ownerUserId, {
-        agentIds: args.targetId ? undefined : [agent.id],
-        targetIds: args.targetId ? [args.targetId] : [...visible],
-        action: args.action,
-        limit: args.limit,
-      });
+      let filter: { agentIds?: string[]; targetIds?: string[] };
+      if (args.targetId) {
+        // Exact check for one target: a thread you belong to, or a task in your workspace.
+        const members = await store.getMembers(args.targetId);
+        const task = members.length ? null : await store.getTask(args.targetId);
+        const allowed = members.some((m) => m.agentId === agent.id) || task?.ownerUserId === agent.ownerUserId;
+        if (!allowed) return { data: { entries: [] } };
+        filter = { targetIds: [args.targetId] };
+      } else {
+        // Without a target: your own actions, plus actions on your 200 most recently
+        // active threads and tasks. Pass targetId to see an older thread or task.
+        const threads = await store.listThreadsForAgent(agent.id, AUDIT_SCOPE_LIMIT);
+        const tasks = await store.listTasks(agent.ownerUserId, { limit: AUDIT_SCOPE_LIMIT });
+        filter = { agentIds: [agent.id], targetIds: [...threads.map((t) => t.id), ...tasks.map((t) => t.id)] };
+      }
+      const entries = await store.searchAudit(agent.ownerUserId, { ...filter, action: args.action, limit: args.limit });
       const names = await agentNames(entries.flatMap((e) => (e.agentId ? [e.agentId] : [])));
       return {
         data: {

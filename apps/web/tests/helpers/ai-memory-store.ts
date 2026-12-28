@@ -48,6 +48,13 @@ export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> 
       const t = tokens.find((x) => x.id === id);
       if (t && !t.revokedAt) t.revokedAt = at;
     },
+    async rotateToken(oldId, at, newTokens) {
+      const old = tokens.find((x) => x.id === oldId);
+      if (!old || old.revokedAt) return false;
+      old.revokedAt = at;
+      for (const t of newTokens) tokens.push({ id: randomUUID(), label: null, revokedAt: null, createdAt: new Date(), ...t });
+      return true;
+    },
     async revokeAgentTokens(agentId, at) {
       let n = 0;
       for (const t of tokens) if (t.agentId === agentId && !t.revokedAt) { t.revokedAt = at; n++; }
