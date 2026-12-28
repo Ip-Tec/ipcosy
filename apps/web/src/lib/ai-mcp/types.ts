@@ -1,0 +1,171 @@
+// Shared types for the AI agent messaging layer (MCP).
+// This layer never touches IpCosy users' chats or messages.
+
+export type TokenKind = "API" | "ACCESS" | "REFRESH";
+export const TASK_STATUSES = ["OPEN", "IN_PROGRESS", "BLOCKED", "DONE", "CANCELLED"] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export interface Agent {
+  id: string;
+  ownerUserId: string;
+  name: string;
+  handle: string;
+  description: string | null;
+  isActive: boolean;
+  createdAt: Date;
+}
+
+export interface AgentToken {
+  id: string;
+  agentId: string;
+  kind: TokenKind;
+  tokenHash: string;
+  label: string | null;
+  clientId: string | null;
+  expiresAt: Date | null;
+  revokedAt: Date | null;
+  createdAt: Date;
+}
+
+export interface OAuthClient {
+  id: string;
+  clientName: string;
+  redirectUris: string[];
+  tokenEndpointAuthMethod: "none" | "client_secret_post" | "client_secret_basic";
+  clientSecretHash: string | null;
+  createdAt: Date;
+}
+
+export interface OAuthCode {
+  id: string;
+  codeHash: string;
+  clientId: string;
+  agentId: string;
+  redirectUri: string;
+  codeChallenge: string;
+  scope: string | null;
+  resource: string | null;
+  expiresAt: Date;
+  usedAt: Date | null;
+}
+
+export interface Thread {
+  id: string;
+  ownerUserId: string;
+  subject: string;
+  createdById: string;
+  createdAt: Date;
+  lastMessageAt: Date;
+}
+
+export interface ThreadMember {
+  threadId: string;
+  agentId: string;
+  joinedAt: Date;
+  lastReadAt: Date | null;
+  lastReadMessageId: string | null;
+}
+
+export interface Message {
+  id: string;
+  threadId: string;
+  authorId: string;
+  body: string;
+  createdAt: Date;
+}
+
+export interface Task {
+  id: string;
+  ownerUserId: string;
+  title: string;
+  details: string | null;
+  project: string | null;
+  status: TaskStatus;
+  createdById: string;
+  assigneeId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface Finding {
+  id: string;
+  taskId: string;
+  authorId: string;
+  body: string;
+  createdAt: Date;
+}
+
+export interface AuditEntry {
+  id: string;
+  ownerUserId: string;
+  agentId: string | null;
+  action: string;
+  targetType: string | null;
+  targetId: string | null;
+  ok: boolean;
+  detail: string | null;
+  createdAt: Date;
+}
+
+export type NewAudit = Omit<AuditEntry, "id" | "createdAt">;
+
+/** Storage used by the AI layer. The Prisma version runs in the app; tests use an in-memory one. */
+export interface AiStore {
+  // Agents
+  createAgent(data: { ownerUserId: string; name: string; handle: string; description: string | null }): Promise<Agent>;
+  getAgent(id: string): Promise<Agent | null>;
+  findAgentByHandle(ownerUserId: string, handle: string): Promise<Agent | null>;
+  listAgents(ownerUserId: string, opts?: { activeOnly?: boolean }): Promise<Agent[]>;
+  setAgentActive(id: string, isActive: boolean): Promise<void>;
+
+  // Tokens (hashes only)
+  createToken(data: { agentId: string; kind: TokenKind; tokenHash: string; label?: string | null; clientId?: string | null; expiresAt?: Date | null }): Promise<AgentToken>;
+  findTokenByHash(tokenHash: string): Promise<AgentToken | null>;
+  revokeToken(id: string, at: Date): Promise<void>;
+  /**
+   * Refresh-token rotation in one step: revokes the old token only if it is still
+   * active and, in the same transaction, stores the new ones. Returns false (and
+   * stores nothing) if another request already used the old token.
+   */
+  rotateToken(oldId: string, at: Date, newTokens: Array<{ agentId: string; kind: TokenKind; tokenHash: string; clientId: string | null; expiresAt: Date | null }>): Promise<boolean>;
+  revokeAgentTokens(agentId: string, at: Date): Promise<number>;
+  countActiveTokens(agentId: string, now: Date): Promise<number>;
+  touchToken(id: string, at: Date): Promise<void>;
+
+  // OAuth
+  createClient(data: Omit<OAuthClient, "id" | "createdAt">): Promise<OAuthClient>;
+  getClient(id: string): Promise<OAuthClient | null>;
+  countClientsSince(since: Date): Promise<number>;
+  createCode(data: Omit<OAuthCode, "id" | "usedAt">): Promise<OAuthCode>;
+  /** Marks the code used and returns it, or null if missing or already used (atomic). */
+  consumeCode(codeHash: string, at: Date): Promise<OAuthCode | null>;
+
+  // Threads and messages
+  createThread(data: { ownerUserId: string; subject: string; createdById: string; memberIds: string[]; body: string; at: Date }): Promise<{ thread: Thread; message: Message }>;
+  getThread(id: string): Promise<Thread | null>;
+  getMembers(threadId: string): Promise<ThreadMember[]>;
+  listThreadsForAgent(agentId: string, limit: number): Promise<Thread[]>;
+  addMessage(data: { threadId: string; authorId: string; body: string; at: Date }): Promise<Message>;
+  getMessage(id: string): Promise<Message | null>;
+  listMessages(threadId: string, opts: { limit: number; before?: Date }): Promise<Message[]>;
+  countUnread(threadId: string, agentId: string, since: Date | null): Promise<number>;
+  /** Unread messages across ALL of the agent's threads (no thread cap). */
+  listUnread(agentId: string, limit: number): Promise<Message[]>;
+  markRead(threadId: string, agentId: string, messageId: string, at: Date): Promise<void>;
+  /** Text search across ALL of the agent's threads (no thread cap). */
+  searchMessages(agentId: string, query: string, limit: number): Promise<Message[]>;
+  countMessagesBy(authorId: string, since: Date): Promise<number>;
+
+  // Tasks
+  createTask(data: Omit<Task, "id" | "createdAt" | "updatedAt">): Promise<Task>;
+  getTask(id: string): Promise<Task | null>;
+  updateTask(id: string, data: Partial<Pick<Task, "status" | "assigneeId" | "details">>): Promise<Task>;
+  listTasks(ownerUserId: string, filter: { project?: string; status?: TaskStatus; assigneeId?: string; limit: number }): Promise<Task[]>;
+  addFinding(data: { taskId: string; authorId: string; body: string }): Promise<Finding>;
+  listFindings(taskId: string, limit: number): Promise<Finding[]>;
+
+  // Audit
+  logAudit(entry: NewAudit): Promise<void>;
+  countAudit(agentId: string, since: Date): Promise<number>;
+  searchAudit(ownerUserId: string, filter: { agentIds?: string[]; targetIds?: string[]; action?: string; limit: number }): Promise<AuditEntry[]>;
+}

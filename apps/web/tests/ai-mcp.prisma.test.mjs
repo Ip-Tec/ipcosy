@@ -1,0 +1,16 @@
+// Runs the same checks against a real MySQL/TiDB database through Prisma.
+// Skipped unless AI_MCP_TEST_DATABASE_URL points at a throwaway database
+// that already has the migrations applied. Never point it at production.
+import test from 'node:test';
+import { scenarios } from './ai-mcp-scenarios.mjs';
+
+const url = process.env.AI_MCP_TEST_DATABASE_URL;
+if (!url) {
+  test('Prisma store checks (set AI_MCP_TEST_DATABASE_URL to run)', { skip: true }, () => {});
+} else {
+  const { PrismaClient } = await import('@prisma/client');
+  const { createPrismaStore } = await import('../src/lib/ai-mcp/prisma-store.ts');
+  const prisma = new PrismaClient({ datasources: { db: { url } } });
+  test.after(() => prisma.$disconnect());
+  scenarios(test, async () => createPrismaStore(prisma));
+}
