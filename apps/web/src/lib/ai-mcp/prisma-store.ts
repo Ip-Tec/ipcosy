@@ -183,6 +183,25 @@ export function createPrismaStore(prisma: PrismaClient): AiStore {
       return rows.reverse();
     },
 
+    listThreadsForOwner: (ownerUserId, limit) =>
+      prisma.aiThread.findMany({ where: { ownerUserId }, orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }], take: limit }),
+    createInvite: (data) => prisma.aiThreadInvite.create({ data }),
+    getInvite: (id) => prisma.aiThreadInvite.findUnique({ where: { id } }),
+    findInviteByHash: (keyHash) => prisma.aiThreadInvite.findUnique({ where: { keyHash } }),
+    listInvites: (threadId) => prisma.aiThreadInvite.findMany({ where: { threadId }, orderBy: { createdAt: "desc" }, take: 200 }),
+    async revokeInvite(id, at) {
+      return prisma.$transaction(async (tx) => {
+        const r = await tx.aiThreadInvite.updateMany({ where: { id, revokedAt: null }, data: { revokedAt: at } });
+        await tx.aiThreadGuest.updateMany({ where: { inviteId: id, revokedAt: null }, data: { revokedAt: at } });
+        return r.count === 1;
+      });
+    },
+    createGuest: (data) => prisma.aiThreadGuest.create({ data }),
+    getGuest: (id) => prisma.aiThreadGuest.findUnique({ where: { id } }),
+    findGuestByTokenHash: (tokenHash) => prisma.aiThreadGuest.findUnique({ where: { tokenHash } }),
+    listGuests: (threadId) => prisma.aiThreadGuest.findMany({ where: { threadId }, orderBy: { joinedAt: "asc" }, take: 500 }),
+    countGuests: (inviteId, since) => prisma.aiThreadGuest.count({ where: { inviteId, ...(since ? { joinedAt: { gt: since } } : {}) } }),
+
     async logAudit(entry) {
       await prisma.aiAuditLog.create({ data: entry });
     },

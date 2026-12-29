@@ -1,6 +1,6 @@
 // In-memory AiStore for tests. Mirrors prisma-store.ts behaviour.
 import { randomUUID } from "node:crypto";
-import type { AiStore, Agent, AgentToken, AuditEntry, Finding, Message, OAuthClient, OAuthCode, Task, Thread, ThreadMember } from "../../src/lib/ai-mcp/types.ts";
+import type { AiStore, Agent, AgentToken, AuditEntry, Finding, Message, OAuthClient, OAuthCode, Task, Thread, ThreadGuest, ThreadInvite, ThreadMember } from "../../src/lib/ai-mcp/types.ts";
 
 export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> } {
   const agents: Agent[] = [];
@@ -13,11 +13,13 @@ export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> 
   const tasks: Task[] = [];
   const findings: Finding[] = [];
   const audit: AuditEntry[] = [];
+  const invites: ThreadInvite[] = [];
+  const guests: ThreadGuest[] = [];
   const byTime = <T extends { createdAt: Date; id: string }>(a: T, b: T) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id);
   const memberThreads = (agentId: string) => members.filter((m) => m.agentId === agentId);
 
   return {
-    _db: { agents, tokens, clients, codes, threads, members, messages, tasks, findings, audit },
+    _db: { agents, tokens, clients, codes, threads, members, messages, tasks, findings, audit, invites, guests },
     async createAgent(d) {
       const a = { id: randomUUID(), ...d, isActive: true, createdAt: new Date() };
       agents.push(a);
@@ -165,6 +167,47 @@ export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> 
     async listFindings(taskId, limit) {
       const rows = findings.filter((f) => f.taskId === taskId);
       return rows.slice(Math.max(0, rows.length - limit));
+    },
+    async listThreadsForOwner(owner, limit) {
+      return threads.filter((t) => t.ownerUserId === owner).sort((a, b) => b.lastMessageAt.getTime() - a.lastMessageAt.getTime()).slice(0, limit);
+    },
+    async createInvite(d) {
+      const i = { id: randomUUID(), ...d, revokedAt: null };
+      invites.push(i);
+      return i;
+    },
+    async getInvite(id) {
+      return invites.find((i) => i.id === id) ?? null;
+    },
+    async findInviteByHash(h) {
+      return invites.find((i) => i.keyHash === h) ?? null;
+    },
+    async listInvites(threadId) {
+      return invites.filter((i) => i.threadId === threadId).reverse();
+    },
+    async revokeInvite(id, at) {
+      const i = invites.find((x) => x.id === id);
+      if (!i || i.revokedAt) return false;
+      i.revokedAt = at;
+      for (const g of guests) if (g.inviteId === id && !g.revokedAt) g.revokedAt = at;
+      return true;
+    },
+    async createGuest(d) {
+      const g = { id: randomUUID(), ...d, revokedAt: null };
+      guests.push(g);
+      return g;
+    },
+    async getGuest(id) {
+      return guests.find((g) => g.id === id) ?? null;
+    },
+    async findGuestByTokenHash(h) {
+      return guests.find((g) => g.tokenHash === h) ?? null;
+    },
+    async listGuests(threadId) {
+      return guests.filter((g) => g.threadId === threadId);
+    },
+    async countGuests(inviteId, since) {
+      return guests.filter((g) => g.inviteId === inviteId && (!since || g.joinedAt > since)).length;
     },
     async logAudit(e) {
       audit.push({ id: randomUUID(), ...e, createdAt: new Date() });

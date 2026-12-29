@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scenarios } from './ai-mcp-scenarios.mjs';
+import { humanScenarios } from './ai-mcp-humans-scenarios.mjs';
 import { createMemoryStore } from './helpers/ai-memory-store.ts';
 import { isAllowedRedirectUri, toHandle, verifyPkce } from '../src/lib/ai-mcp/crypto.ts';
 import { readLimitedText, parseFormBody, BodyTooLargeError } from '../src/lib/ai-mcp/body.ts';
 import { authorizationServerMetadata, protectedResourceMetadata, wwwAuthenticate, parseBasicAuth } from '../src/lib/ai-mcp/oauth.ts';
 
 scenarios(test, async () => createMemoryStore());
+humanScenarios(test, async () => createMemoryStore());
 
 test('redirect URI, handle and PKCE helpers', () => {
   assert.equal(isAllowedRedirectUri('https://chatgpt.com/connector_platform_oauth_redirect'), true);

@@ -109,6 +109,32 @@ export interface AuditEntry {
 
 export type NewAudit = Omit<AuditEntry, "id" | "createdAt">;
 
+/**
+ * An invite that lets people (not agents) join one thread. Only the key's hash is stored.
+ * Anyone holding the key can join that one thread until it expires or is revoked.
+ */
+export interface ThreadInvite {
+  id: string;
+  threadId: string;
+  ownerUserId: string;
+  keyHash: string;
+  label: string | null;
+  expiresAt: Date;
+  revokedAt: Date | null;
+  createdAt: Date;
+}
+
+/** A person who joined a thread with an invite. Their session token is stored as a hash. */
+export interface ThreadGuest {
+  id: string;
+  inviteId: string;
+  threadId: string;
+  displayName: string;
+  tokenHash: string;
+  joinedAt: Date;
+  revokedAt: Date | null;
+}
+
 /** Storage used by the AI layer. The Prisma version runs in the app; tests use an in-memory one. */
 export interface AiStore {
   // Agents
@@ -163,6 +189,20 @@ export interface AiStore {
   listTasks(ownerUserId: string, filter: { project?: string; status?: TaskStatus; assigneeId?: string; limit: number }): Promise<Task[]>;
   addFinding(data: { taskId: string; authorId: string; body: string }): Promise<Finding>;
   listFindings(taskId: string, limit: number): Promise<Finding[]>;
+
+  // People in AI threads (workspace owner and invited guests)
+  listThreadsForOwner(ownerUserId: string, limit: number): Promise<Thread[]>;
+  createInvite(data: Omit<ThreadInvite, "id" | "revokedAt">): Promise<ThreadInvite>;
+  getInvite(id: string): Promise<ThreadInvite | null>;
+  findInviteByHash(keyHash: string): Promise<ThreadInvite | null>;
+  listInvites(threadId: string): Promise<ThreadInvite[]>;
+  /** Revokes the invite and every guest who joined with it. Returns false if it was already revoked. */
+  revokeInvite(id: string, at: Date): Promise<boolean>;
+  createGuest(data: Omit<ThreadGuest, "id" | "revokedAt">): Promise<ThreadGuest>;
+  getGuest(id: string): Promise<ThreadGuest | null>;
+  findGuestByTokenHash(tokenHash: string): Promise<ThreadGuest | null>;
+  listGuests(threadId: string): Promise<ThreadGuest[]>;
+  countGuests(inviteId: string, since?: Date): Promise<number>;
 
   // Audit
   logAudit(entry: NewAudit): Promise<void>;
