@@ -3,6 +3,8 @@ import type { AgentToken, AiStore, Message, OAuthClient, Task, TaskStatus, Token
 
 // Prisma implementation of AiStore. Uses only the Ai* tables.
 
+const MEMBERSHIP_PAGE = 200;
+
 type ClientRow = Omit<OAuthClient, "redirectUris" | "tokenEndpointAuthMethod"> & { redirectUris: string; tokenEndpointAuthMethod: string };
 
 function toClient(row: ClientRow): OAuthClient {
@@ -110,17 +112,37 @@ export function createPrismaStore(prisma: PrismaClient): AiStore {
     },
     countUnread: (threadId, agentId, since) =>
       prisma.aiMessage.count({ where: { threadId, authorId: { not: agentId }, ...(since ? { createdAt: { gt: since } } : {}) } }),
-    // One join over every thread the agent belongs to, compared with that thread's
-    // own read receipt. Plain MySQL, so it runs on TiDB too.
+    // Uses Prisma model queries only (no raw SQL): on TiDB Cloud the session's
+    // default database can differ from DATABASE_URL's, and Prisma qualifies table
+    // names for model queries but not for raw SQL. Memberships are read in pages,
+    // so every thread the agent belongs to is covered.
     async listUnread(agentId, limit) {
-      return prisma.$queryRaw<Message[]>`
-        SELECT m.id, m.threadId, m.authorId, m.body, m.createdAt
-        FROM AiMessage m
-        JOIN AiThreadMember tm ON tm.threadId = m.threadId AND tm.agentId = ${agentId}
-        WHERE m.authorId <> ${agentId}
-          AND (tm.lastReadAt IS NULL OR m.createdAt > tm.lastReadAt)
-        ORDER BY m.createdAt ASC, m.id ASC
-        LIMIT ${limit}`;
+      const found: Message[] = [];
+      let cursor: string | undefined;
+      for (;;) {
+        const page = await prisma.aiThreadMember.findMany({
+          where: { agentId },
+          orderBy: { id: "asc" },
+          take: MEMBERSHIP_PAGE,
+          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+          select: { id: true, threadId: true, lastReadAt: true },
+        });
+        if (page.length === 0) break;
+        const rows = await prisma.aiMessage.findMany({
+          where: {
+            authorId: { not: agentId },
+            OR: page.map((m) => ({ threadId: m.threadId, ...(m.lastReadAt ? { createdAt: { gt: m.lastReadAt } } : {}) })),
+          },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          take: limit,
+        });
+        found.push(...rows);
+        if (page.length < MEMBERSHIP_PAGE) break;
+        cursor = page[page.length - 1].id;
+      }
+      return found
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id))
+        .slice(0, limit);
     },
     async markRead(threadId, agentId, messageId, at) {
       // Never move a read receipt backwards.
@@ -130,14 +152,14 @@ export function createPrismaStore(prisma: PrismaClient): AiStore {
       });
     },
     async searchMessages(agentId, query, limit) {
-      const pattern = `%${query.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
-      return prisma.$queryRaw<Message[]>`
-        SELECT m.id, m.threadId, m.authorId, m.body, m.createdAt
-        FROM AiMessage m
-        JOIN AiThreadMember tm ON tm.threadId = m.threadId AND tm.agentId = ${agentId}
-        WHERE m.body LIKE ${pattern}
-        ORDER BY m.createdAt DESC, m.id DESC
-        LIMIT ${limit}`;
+      // Membership as a relation filter: no thread cap. Prisma doesn't escape LIKE
+      // wildcards for MySQL, so % _ and \ are escaped here.
+      const escaped = query.replace(/[\\%_]/g, (c) => "\\" + c);
+      return prisma.aiMessage.findMany({
+        where: { body: { contains: escaped }, thread: { members: { some: { agentId } } } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: limit,
+      });
     },
     countMessagesBy: (authorId, since) => prisma.aiMessage.count({ where: { authorId, createdAt: { gt: since } } }),
 

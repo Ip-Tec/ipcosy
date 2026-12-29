@@ -286,6 +286,16 @@ export function scenarios(test, makeStore) {
     assert.equal(found.data.messages.length, 1);
     assert.equal((await call(chatgpt, 'search_messages', { query: '100%' })).data.messages.length, 0, 'LIKE wildcards are escaped');
   });
+
+  test('read tools work for an agent with no threads, tasks or history', async () => {
+    const { third, call } = await setup(makeStore);
+    for (const [tool, args] of [['check_inbox', {}], ['list_threads', {}], ['search_messages', { query: 'anything' }], ['list_tasks', {}], ['get_audit_log', {}], ['list_agents', {}], ['whoami', {}]]) {
+      const r = await call(third, tool, args);
+      assert.equal(r.ok, true, `${tool}: ${JSON.stringify(r.data)}`);
+    }
+    const inbox = await call(third, 'check_inbox');
+    assert.equal(inbox.data.unreadCount, 0);
+  });
 }
 
 function authorizeParams(reg) {

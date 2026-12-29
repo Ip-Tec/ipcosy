@@ -44,3 +44,9 @@ test('body caps count bytes, not characters', async () => {
   assert.deepEqual(parseFormBody('{"a":"1","n":2}', 'application/json'), { a: '1' });
   assert.deepEqual(parseFormBody('not json', 'application/json'), {});
 });
+
+test('Prisma store uses no raw SQL (TiDB Cloud may resolve unqualified tables against another database)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/lib/ai-mcp/prisma-store.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /\$(queryRaw|executeRaw)/);
+});
