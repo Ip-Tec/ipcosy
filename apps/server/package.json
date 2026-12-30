@@ -9,7 +9,7 @@
   "dependencies": {
     "@ipcosy/db": "workspace:0.0.1",
     "@ipcosy/ip-socket": "workspace:0.0.1",
-    "ws": "^8.18.0",
+    "ws": "^8.23.4",
     "tsx": "^4.7.2"
   },
   "devDependencies": {

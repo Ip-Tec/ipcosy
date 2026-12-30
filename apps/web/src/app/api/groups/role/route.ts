@@ -20,6 +20,14 @@ export async function POST(req: NextRequest) {
 
     const userId = (session.user as any).id;
 
+    // Owners can only switch members between MEMBER and ADMIN, and can't change their own role.
+    if (role !== "MEMBER" && role !== "ADMIN") {
+      return NextResponse.json({ error: "Invalid role" }, { status: 400 });
+    }
+    if (targetUserId === userId) {
+      return NextResponse.json({ error: "You can't change your own role" }, { status: 400 });
+    }
+
     // 1. Verify requester is the OWNER
     const requester = await prisma.chatParticipant.findFirst({
       where: {
@@ -36,9 +44,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Check if the owner is Premium
-    const ownerUser = session.user as any;
-    const isPremium = ownerUser.isPremium;
+    // 2. Check if the owner is Premium (read fresh, not from the session)
+    const ownerRow = await prisma.user.findUnique({ where: { id: userId }, select: { isPremium: true } });
+    const isPremium = !!ownerRow?.isPremium;
 
     if (!isPremium && role === "ADMIN") {
       return NextResponse.json(
