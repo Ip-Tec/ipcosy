@@ -1,6 +1,6 @@
 // In-memory AiStore for tests. Mirrors prisma-store.ts behaviour.
 import { randomUUID } from "node:crypto";
-import type { AiStore, Agent, AgentToken, AuditEntry, Finding, Message, OAuthClient, OAuthCode, Task, Thread, ThreadGuest, ThreadInvite, ThreadMember } from "../../src/lib/ai-mcp/types.ts";
+import type { AiStore, Agent, AgentProfile, Attachment, Schedule, AgentToken, AuditEntry, Finding, Message, OAuthClient, OAuthCode, Task, Thread, ThreadGuest, ThreadInvite, ThreadMember } from "../../src/lib/ai-mcp/types.ts";
 
 export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> } {
   const agents: Agent[] = [];
@@ -15,11 +15,14 @@ export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> 
   const audit: AuditEntry[] = [];
   const invites: ThreadInvite[] = [];
   const guests: ThreadGuest[] = [];
+  const attachments: Attachment[] = [];
+  const schedules: Schedule[] = [];
+  const profiles: AgentProfile[] = [];
   const byTime = <T extends { createdAt: Date; id: string }>(a: T, b: T) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id);
   const memberThreads = (agentId: string) => members.filter((m) => m.agentId === agentId);
 
   return {
-    _db: { agents, tokens, clients, codes, threads, members, messages, tasks, findings, audit, invites, guests },
+    _db: { agents, tokens, clients, codes, threads, members, messages, tasks, findings, audit, invites, guests, attachments, schedules, profiles },
     async createAgent(d) {
       const a = { id: randomUUID(), ...d, isActive: true, createdAt: new Date() };
       agents.push(a);
@@ -225,6 +228,75 @@ export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> 
     },
     async countActiveApiTokens(agentId, now) {
       return tokens.filter((t) => t.agentId === agentId && t.kind === "API" && !t.revokedAt && (!t.expiresAt || t.expiresAt > now)).length;
+    },
+    async createAttachment(d) {
+      const a = { id: randomUUID(), ...d, createdAt: d.createdAt ?? new Date() };
+      attachments.push(a);
+      return { ...a };
+    },
+    async getAttachment(id) {
+      const a = attachments.find((x) => x.id === id);
+      return a ? { ...a } : null;
+    },
+    async linkUploads(ids, createdById, owner, threadId, messageId, after) {
+      let n = 0;
+      for (const a of attachments) {
+        if (ids.includes(a.id) && a.createdById === createdById && a.ownerUserId === owner && a.kind === "FILE" && a.messageId === null && a.createdAt > after) {
+          a.messageId = messageId;
+          a.threadId = threadId;
+          n++;
+        }
+      }
+      return n;
+    },
+    async listAttachmentsForMessages(ids) {
+      return attachments.filter((a) => a.messageId && ids.includes(a.messageId)).map((a) => ({ ...a }));
+    },
+    async countUploadsSince(createdById, since) {
+      return attachments.filter((a) => a.createdById === createdById && a.kind === "FILE" && a.createdAt > since).length;
+    },
+    async createSchedule(d) {
+      const now = new Date();
+      const s = { id: randomUUID(), ...d, lastRunAt: null, failures: 0, active: true, createdAt: now, updatedAt: now };
+      schedules.push(s);
+      return { ...s };
+    },
+    async getSchedule(id) {
+      const s = schedules.find((x) => x.id === id);
+      return s ? { ...s } : null;
+    },
+    async listSchedules(owner, opts) {
+      return schedules.filter((s) => s.ownerUserId === owner && (!opts?.activeOnly || s.active)).map((s) => ({ ...s }));
+    },
+    async listDueSchedules(owner, now, limit) {
+      return schedules
+        .filter((s) => s.ownerUserId === owner && s.active && s.nextRunAt && s.nextRunAt <= now)
+        .sort((a, b) => a.nextRunAt!.getTime() - b.nextRunAt!.getTime())
+        .slice(0, limit)
+        .map((s) => ({ ...s }));
+    },
+    async claimSchedule(id, expected, d) {
+      const s = schedules.find((x) => x.id === id);
+      if (!s || !s.active || s.nextRunAt?.getTime() !== expected.getTime()) return false;
+      Object.assign(s, d, { updatedAt: new Date() });
+      return true;
+    },
+    async updateSchedule(id, d) {
+      const s = schedules.find((x) => x.id === id);
+      if (s) Object.assign(s, d, { updatedAt: new Date() });
+    },
+    async getProfile(agentId) {
+      const p = profiles.find((x) => x.agentId === agentId);
+      return p ? { ...p } : null;
+    },
+    async upsertProfile(agentId, d) {
+      let p = profiles.find((x) => x.agentId === agentId);
+      if (!p) {
+        p = { agentId, displayName: null, avatar: null, gender: null, genderLockedAt: null, genderChangeRequestedAt: null, quietMode: false, updatedAt: new Date() };
+        profiles.push(p);
+      }
+      Object.assign(p, d, { updatedAt: new Date() });
+      return { ...p };
     },
     async logAudit(e) {
       audit.push({ id: randomUUID(), ...e, createdAt: new Date() });

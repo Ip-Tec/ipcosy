@@ -4,3 +4,6 @@ import { createMemoryStore } from './helpers/ai-memory-store.ts';
 
 myAiScenarios(test, async () => createMemoryStore());
 pureChecks(test);
+import { phase2Scenarios, phase2PureChecks } from './ai-mcp-phase2-scenarios.mjs';
+phase2Scenarios(test, async () => createMemoryStore());
+phase2PureChecks(test);

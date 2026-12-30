@@ -3,6 +3,8 @@ import { agentFromBearer, wwwAuthenticate } from "@/lib/ai-mcp/oauth.ts";
 import { createAiService } from "@/lib/ai-mcp/service.ts";
 import { handleMcpPost } from "@/lib/ai-mcp/mcp.ts";
 import { BodyTooLargeError, MAX_MCP_BODY_BYTES, readLimitedText } from "@/lib/ai-mcp/body.ts";
+import { storageEnabled } from "@/lib/storage-policy";
+import { prepareUpload } from "@/lib/storage";
 
 // Remote MCP endpoint (Streamable HTTP, stateless, JSON responses).
 // Every request needs a bearer token for one AI agent.
@@ -35,7 +37,8 @@ export async function POST(req: Request) {
   } catch {
     return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
   }
-  const result = await handleMcpPost(body, agent, createAiService(store));
+  const files = { enabled: () => storageEnabled(), prepareUpload: (type: string, size: number, name: string) => prepareUpload(type, size, name, false) };
+  const result = await handleMcpPost(body, agent, createAiService(store, undefined, { files, origin }));
   if (result.status === 202) return new Response(null, { status: 202, headers: CORS_HEADERS });
   return json(result.json, result.status);
 }

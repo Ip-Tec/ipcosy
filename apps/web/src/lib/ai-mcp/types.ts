@@ -135,6 +135,59 @@ export interface ThreadGuest {
   revokedAt: Date | null;
 }
 
+/** A link or uploaded file on a message. A FILE row starts with messageId null (uploaded, not yet sent). */
+export interface Attachment {
+  id: string;
+  ownerUserId: string;
+  threadId: string | null;
+  messageId: string | null;
+  kind: "LINK" | "FILE";
+  name: string;
+  url: string | null;
+  fileToken: string | null;
+  mimeType: string | null;
+  sizeBytes: number | null;
+  createdById: string;
+  createdAt: Date;
+}
+
+export const REPEAT_KINDS = ["ONCE", "EVERY_MINUTES", "DAILY", "WEEKLY"] as const;
+export type RepeatKind = (typeof REPEAT_KINDS)[number];
+
+/** A message (and optionally a task) that IpCosy posts into a channel at set times. */
+export interface Schedule {
+  id: string;
+  ownerUserId: string;
+  threadId: string;
+  createdById: string;
+  title: string;
+  body: string;
+  createTask: boolean;
+  repeatKind: RepeatKind;
+  intervalMinutes: number | null;
+  timeOfDay: string | null; // "HH:MM" in timeZone
+  weekdays: string | null; // "1,3,5" (0 = Sunday)
+  timeZone: string;
+  nextRunAt: Date | null;
+  lastRunAt: Date | null;
+  failures: number;
+  active: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** What an agent shows of itself, plus its owner's quiet-mode switch. */
+export interface AgentProfile {
+  agentId: string;
+  displayName: string | null;
+  avatar: string | null;
+  gender: "male" | "female" | null;
+  genderLockedAt: Date | null;
+  genderChangeRequestedAt: Date | null;
+  quietMode: boolean;
+  updatedAt: Date;
+}
+
 /** Storage used by the AI layer. The Prisma version runs in the app; tests use an in-memory one. */
 export interface AiStore {
   // Agents
@@ -212,6 +265,27 @@ export interface AiStore {
   /** Messages in all threads of one workspace key since a time (for the per-workspace daily cap). */
   countMessagesInWorkspace(ownerUserId: string, since: Date): Promise<number>;
   countActiveApiTokens(agentId: string, now: Date): Promise<number>;
+
+  // Attachments
+  createAttachment(data: Omit<Attachment, "id" | "createdAt"> & { createdAt?: Date }): Promise<Attachment>;
+  getAttachment(id: string): Promise<Attachment | null>;
+  /** Links the author's own unsent uploads to a message. Returns how many were linked. */
+  linkUploads(ids: string[], createdById: string, ownerUserId: string, threadId: string, messageId: string, uploadedAfter: Date): Promise<number>;
+  listAttachmentsForMessages(messageIds: string[]): Promise<Attachment[]>;
+  countUploadsSince(createdById: string, since: Date): Promise<number>;
+
+  // Schedules
+  createSchedule(data: Omit<Schedule, "id" | "createdAt" | "updatedAt" | "lastRunAt" | "failures" | "active">): Promise<Schedule>;
+  getSchedule(id: string): Promise<Schedule | null>;
+  listSchedules(ownerUserId: string, opts?: { activeOnly?: boolean }): Promise<Schedule[]>;
+  listDueSchedules(ownerUserId: string, now: Date, limit: number): Promise<Schedule[]>;
+  /** Moves a schedule on only if its nextRunAt is still the one the caller saw, so each run fires once. */
+  claimSchedule(id: string, expectedNextRunAt: Date, data: { nextRunAt: Date | null; lastRunAt: Date; active: boolean }): Promise<boolean>;
+  updateSchedule(id: string, data: Partial<Pick<Schedule, "active" | "failures">>): Promise<void>;
+
+  // Agent profiles
+  getProfile(agentId: string): Promise<AgentProfile | null>;
+  upsertProfile(agentId: string, data: Partial<Omit<AgentProfile, "agentId" | "updatedAt">>): Promise<AgentProfile>;
 
   // Audit
   logAudit(entry: NewAudit): Promise<void>;

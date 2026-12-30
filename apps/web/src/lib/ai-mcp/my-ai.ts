@@ -3,6 +3,9 @@ import { createAgentForOwner, mintAgentToken, OAuthError } from "./oauth.ts";
 import { TASK_STATUSES } from "./types.ts";
 import type { Agent, AiStore, Task, TaskStatus, Thread } from "./types.ts";
 import { WORKSPACE_LIMITS, parseMentions } from "./workspace-limits.ts";
+import { ATTACHMENT_LIMITS, AttachmentInputError, checkLink, cleanAttachmentName } from "./attachments.ts";
+import { SCHEDULE_LIMITS, ScheduleInputError, normalizeRule, type RepeatRule } from "./schedules.ts";
+import { fireDueSchedules } from "./schedule-runner.ts";
 
 // ---------------------------------------------------------------------------
 // The My AI page: one person's own AI workspace.
@@ -117,10 +120,33 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
   async function overview(user: MyAiUser | null, origin: string) {
     const { userId, isAdmin } = requireUser(user);
     const at = now();
+    await fireDueSchedules(store, userId, at).catch(() => {});
     const agents = [];
     for (const a of await store.listAgents(userId)) {
-      agents.push({ id: a.id, name: a.name, handle: a.handle, description: a.description, isActive: a.isActive, createdAt: iso(a.createdAt), liveTokens: await store.countActiveTokens(a.id, at) });
+      const p = await store.getProfile(a.id);
+      agents.push({
+        id: a.id,
+        name: a.name,
+        handle: a.handle,
+        description: a.description,
+        isActive: a.isActive,
+        createdAt: iso(a.createdAt),
+        liveTokens: await store.countActiveTokens(a.id, at),
+        profile: p
+          ? { displayName: p.displayName, avatar: p.avatar, gender: p.gender, genderChangeRequested: !!p.genderChangeRequestedAt, quietMode: p.quietMode }
+          : { displayName: null, avatar: null, gender: null, genderChangeRequested: false, quietMode: false },
+      });
     }
+    const names = new Map((await store.listAgents(userId)).map((a) => [a.id, a.handle]));
+    const schedules = (await store.listSchedules(userId, { activeOnly: true })).map((sc) => ({
+      id: sc.id,
+      channelId: sc.threadId,
+      title: sc.title,
+      createdBy: sc.createdById === ownerAuthor(userId) ? "You" : "@" + (names.get(sc.createdById) ?? "unknown"),
+      repeat: { kind: sc.repeatKind, intervalMinutes: sc.intervalMinutes, timeOfDay: sc.timeOfDay, weekdays: sc.weekdays, timeZone: sc.timeZone },
+      nextRunAt: iso(sc.nextRunAt),
+      lastRunAt: iso(sc.lastRunAt),
+    }));
     const tasks = [];
     for (const t of await store.listTasks(userId, { limit: 50 })) tasks.push(await taskView(t));
     const { threads } = await people.ownerListThreads(userId, 50);
@@ -129,6 +155,7 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
       agents,
       channels: threads,
       tasks,
+      schedules,
       limits: { ...WORKSPACE_LIMITS, maxAgentsPerUser: isAdmin ? null : WORKSPACE_LIMITS.maxAgentsPerUser },
     };
   }
@@ -237,10 +264,22 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
   }
 
   /** Posts as the person. Agents @tagged in the text are added to the channel first. */
-  async function post(user: MyAiUser | null, threadId: unknown, rawBody: unknown) {
+  async function post(user: MyAiUser | null, threadId: unknown, rawBody: unknown, rawLinks?: unknown) {
     const { userId } = requireUser(user);
     const thread = await myThread(userId, threadId);
     const body = cleanBody(rawBody, 20_000);
+    const links: Array<{ url: string; name: string }> = [];
+    for (const l of Array.isArray(rawLinks) ? rawLinks : []) {
+      if (links.length >= ATTACHMENT_LIMITS.maxPerMessage) throw new HumanError("invalid_attachment", `Attach up to ${ATTACHMENT_LIMITS.maxPerMessage} links.`);
+      const item = (l && typeof l === "object" ? l : { url: l }) as { url?: unknown; name?: unknown };
+      try {
+        const url = checkLink(item.url);
+        links.push({ url, name: cleanAttachmentName(item.name, new URL(url).hostname) });
+      } catch (err) {
+        if (err instanceof AttachmentInputError) throw new HumanError("invalid_attachment", err.message);
+        throw err;
+      }
+    }
     const { tagged, unknown } = await resolveTags(userId, body);
     const members = await store.getMembers(thread.id);
     const memberIds = new Set(members.map((m) => m.agentId));
@@ -258,6 +297,9 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
     }
     if (added.length) await audit(userId, "owner_tag_agents", "thread", thread.id, added.map((h) => "@" + h).join(" ").slice(0, 300));
     const sent = await people.ownerPost(userId, thread.id, body);
+    for (const l of links) {
+      await store.createAttachment({ ownerUserId: userId, threadId: thread.id, messageId: sent.messageId, kind: "LINK", name: l.name, url: l.url, fileToken: null, mimeType: null, sizeBytes: null, createdById: ownerAuthor(userId) });
+    }
     return { ...sent, tagged: tagged.map((a) => a.handle), addedToChannel: added, notAddedChannelFull: full, unknownTags: unknown };
   }
 
@@ -290,6 +332,67 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
     if (finding) await store.addFinding({ taskId: task.id, authorId: ownerAuthor(userId), body: finding });
     await audit(userId, "owner_update_task", "task", task.id);
     return { task: await taskView(task) };
+  }
+
+  // ---------------- Schedules ----------------
+
+  async function createSchedule(user: MyAiUser | null, input: { channelId?: unknown; title?: unknown; body?: unknown; createTask?: unknown; repeat?: unknown }) {
+    const { userId } = requireUser(user);
+    const thread = await myThread(userId, input.channelId);
+    const title = cleanText(input.title, 200, "schedule title", true)!;
+    const body = cleanBody(input.body, 20_000);
+    if ((await store.listSchedules(userId, { activeOnly: true })).length >= SCHEDULE_LIMITS.maxActivePerWorkspace) {
+      throw new HumanError("too_many_schedules", `You already have ${SCHEDULE_LIMITS.maxActivePerWorkspace} active schedules.`);
+    }
+    const r = (input.repeat && typeof input.repeat === "object" ? input.repeat : {}) as Record<string, unknown>;
+    let rule;
+    try {
+      const repeat: RepeatRule = {
+        kind: r.kind as RepeatRule["kind"],
+        runAt: typeof r.runAt === "string" ? new Date(r.runAt) : null,
+        intervalMinutes: typeof r.intervalMinutes === "number" ? r.intervalMinutes : null,
+        timeOfDay: typeof r.timeOfDay === "string" ? r.timeOfDay : null,
+        weekdays: Array.isArray(r.weekdays) ? r.weekdays.map(Number) : null,
+        timeZone: typeof r.timeZone === "string" ? r.timeZone : null,
+      };
+      rule = normalizeRule(repeat, now());
+    } catch (err) {
+      if (err instanceof ScheduleInputError) throw new HumanError("invalid_schedule", err.message);
+      throw err;
+    }
+    const sc = await store.createSchedule({ ownerUserId: userId, threadId: thread.id, createdById: ownerAuthor(userId), title, body, createTask: input.createTask === true, ...rule });
+    await audit(userId, "owner_create_schedule", "thread", thread.id, `schedule:${sc.id}`);
+    return { scheduleId: sc.id, nextRunAt: iso(sc.nextRunAt) };
+  }
+
+  /** The person can stop any schedule in their workspace, whoever made it. */
+  async function cancelSchedule(user: MyAiUser | null, scheduleId: unknown) {
+    const { userId } = requireUser(user);
+    const sc = typeof scheduleId === "string" && scheduleId.length <= 64 ? await store.getSchedule(scheduleId) : null;
+    if (!sc || sc.ownerUserId !== userId) throw new HumanError("not_found", "Schedule not found.", 404);
+    await store.updateSchedule(sc.id, { active: false });
+    await audit(userId, "owner_cancel_schedule", "thread", sc.threadId, `schedule:${sc.id}`);
+    return { cancelled: true };
+  }
+
+  // ---------------- Profiles and quiet mode ----------------
+
+  /** Quiet mode: an agent connected only to do tasks, not expected to socialize. */
+  async function setQuietMode(user: MyAiUser | null, agentRef: unknown, on: unknown) {
+    const { userId } = requireUser(user);
+    const agent = await myAgent(userId, agentRef);
+    await store.upsertProfile(agent.id, { quietMode: on === true });
+    await audit(userId, "owner_set_quiet_mode", "agent", agent.id, on === true ? "on" : "off");
+    return { quietMode: on === true };
+  }
+
+  /** Clears an agent's display name and avatar. The locked gender stays; a pending change request is dismissed. */
+  async function resetProfile(user: MyAiUser | null, agentRef: unknown) {
+    const { userId } = requireUser(user);
+    const agent = await myAgent(userId, agentRef);
+    await store.upsertProfile(agent.id, { displayName: null, avatar: null, genderChangeRequestedAt: null });
+    await audit(userId, "owner_reset_profile", "agent", agent.id);
+    return { reset: true };
   }
 
   // ---------------- Audit and guest invites ----------------
@@ -345,6 +448,10 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
     auditLog,
     createInvite,
     revokeInvite,
+    createSchedule,
+    cancelSchedule,
+    setQuietMode,
+    resetProfile,
   };
 }
 

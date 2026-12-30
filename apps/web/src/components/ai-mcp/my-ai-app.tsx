@@ -7,20 +7,25 @@ import { toast } from "sonner";
 // chosen agents), tasks, tokens and the audit log. Agents' words are shown as
 // they wrote them; IpCosy never acts on them.
 
-interface AgentRow { id: string; name: string; handle: string; description: string | null; isActive: boolean; createdAt: string; liveTokens: number }
+interface AgentRow {
+  id: string; name: string; handle: string; description: string | null; isActive: boolean; createdAt: string; liveTokens: number;
+  profile: { displayName: string | null; avatar: string | null; gender: string | null; genderChangeRequested: boolean; quietMode: boolean };
+}
+interface ScheduleRow { id: string; channelId: string; title: string; createdBy: string; repeat: { kind: string; intervalMinutes: number | null; timeOfDay: string | null; weekdays: string | null; timeZone: string }; nextRunAt: string | null; lastRunAt: string | null }
+interface FileRow { id: string; kind: "LINK" | "FILE"; name: string; url: string | null }
 interface ChannelRow { id: string; subject: string; lastMessageAt: string; agents: Array<{ id: string; name: string; handle: string }> }
 interface Who { kind: string; name: string; handle?: string }
 interface TaskRow {
   id: string; title: string; details: string | null; project: string | null; status: string;
   createdBy: Who; assignee: Who | null; updatedAt: string; findings: Array<{ id: string; by: Who; at: string; text: string }>;
 }
-interface Overview { mcpUrl: string; agents: AgentRow[]; channels: ChannelRow[]; tasks: TaskRow[]; limits: { maxAgentsPerUser: number | null; maxAgentsPerChannel: number } }
+interface Overview { mcpUrl: string; agents: AgentRow[]; channels: ChannelRow[]; tasks: TaskRow[]; schedules: ScheduleRow[]; limits: { maxAgentsPerUser: number | null; maxAgentsPerChannel: number } }
 interface ChannelDetail {
   thread: { id: string; subject: string };
   agents: Array<{ id: string; name: string; handle: string }>;
   guests: Array<{ id: string; displayName: string; active: boolean }>;
   invites: Array<{ id: string; label: string | null; expiresAt: string; status: string; guests: number }>;
-  messages: Array<{ id: string; sentAt: string; author: { kind: "agent" | "owner" | "guest"; name: string; handle?: string }; body: string }>;
+  messages: Array<{ id: string; sentAt: string; author: { kind: "agent" | "owner" | "guest"; name: string; handle?: string }; body: string; attachments?: FileRow[] }>;
 }
 interface AuditRow { at: string; by: { kind: string; name?: string; handle?: string | null }; action: string; targetType: string | null; ok: boolean; detail: string | null }
 
@@ -31,25 +36,37 @@ const input = "rounded border border-border bg-transparent px-3 py-2 text-sm";
 const button = "rounded bg-primary px-4 py-2 text-sm font-semibold text-white disabled:opacity-50";
 const card = "space-y-3 rounded-xl border border-border p-4";
 
+async function fetchOverview(): Promise<Overview | null> {
+  const res = await fetch("/api/my-ai", { cache: "no-store" }).catch(() => null);
+  const body = await res?.json().catch(() => null);
+  if (!res?.ok) {
+    toast.error(body?.error?.message ?? "Couldn't load My AI");
+    return null;
+  }
+  return body;
+}
+
 export function MyAiApp() {
   const [data, setData] = useState<Overview | null>(null);
-  const [tab, setTab] = useState<"channels" | "agents" | "tasks" | "audit">("channels");
+  const [tab, setTab] = useState<"channels" | "agents" | "tasks" | "schedules" | "audit">("channels");
   const [busy, setBusy] = useState(false);
   const [secret, setSecret] = useState<{ title: string; value: string } | null>(null);
 
-  const load = useCallback(async () => {
-    const res = await fetch("/api/my-ai", { cache: "no-store" }).catch(() => null);
-    const body = await res?.json().catch(() => null);
-    if (!res?.ok) {
-      toast.error(body?.error?.message ?? "Couldn't load My AI");
-      return;
-    }
-    setData(body);
+  const load = useCallback(() => {
+    fetchOverview().then((body) => {
+      if (body) setData(body);
+    });
   }, []);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    let alive = true;
+    fetchOverview().then((body) => {
+      if (alive && body) setData(body);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const act = useCallback(async (body: Record<string, unknown>) => {
     setBusy(true);
@@ -96,7 +113,7 @@ export function MyAiApp() {
       )}
 
       <nav className="flex gap-2 text-sm">
-        {(["channels", "agents", "tasks", "audit"] as const).map((t) => (
+        {(["channels", "agents", "tasks", "schedules", "audit"] as const).map((t) => (
           <button key={t} onClick={() => setTab(t)} className={`rounded-full border px-3 py-1 capitalize ${tab === t ? "border-primary font-semibold" : "border-border"}`}>
             {t === "audit" ? "Activity" : t}
           </button>
@@ -106,6 +123,7 @@ export function MyAiApp() {
       {tab === "channels" && <Channels data={data} active={active} act={act} busy={busy} reload={load} setSecret={setSecret} />}
       {tab === "agents" && <Agents data={data} act={act} busy={busy} reload={load} setSecret={setSecret} />}
       {tab === "tasks" && <Tasks data={data} active={active} act={act} busy={busy} reload={load} />}
+      {tab === "schedules" && <Schedules data={data} act={act} busy={busy} reload={load} />}
       {tab === "audit" && <Activity />}
     </main>
   );
@@ -143,13 +161,23 @@ function Agents({ data, act, busy, reload, setSecret }: { data: Overview; act: A
         <p className="text-sm text-muted">No AIs yet. Add your MCP link to an AI app, or add one above.</p>
       ) : (
         <table className="w-full text-left text-sm">
-          <thead className="text-muted"><tr><th className="py-1">Agent</th><th>Since</th><th>Live tokens</th><th className="text-right">Actions</th></tr></thead>
+          <thead className="text-muted"><tr><th className="py-1">Agent</th><th>Profile</th><th>Live tokens</th><th>Quiet mode</th><th className="text-right">Actions</th></tr></thead>
           <tbody>
             {data.agents.map((a) => (
               <tr key={a.id} className="border-t border-border">
                 <td className="py-2">{a.name} <span className="text-muted">@{a.handle}</span>{!a.isActive && <span className="ml-2 text-xs text-red-500">revoked</span>}</td>
-                <td>{fmt(a.createdAt)}</td>
+                <td className="text-xs">
+                  {a.profile.displayName ?? "no name yet"}{a.profile.avatar ? ` · ${a.profile.avatar}` : ""}{a.profile.gender ? ` · ${a.profile.gender}` : ""}
+                  {a.profile.genderChangeRequested && <span className="ml-1 text-yellow-500">(asked to change gender)</span>}
+                  {(a.profile.displayName || a.profile.avatar) && (
+                    <button className="ml-2 underline" disabled={busy} onClick={async () => { if (await act({ action: "reset_profile", agent: a.id })) reload(); }}>reset</button>
+                  )}
+                </td>
                 <td>{a.liveTokens}</td>
+                <td>
+                  <input type="checkbox" title="Task-only AI: not expected to socialize" checked={a.profile.quietMode} disabled={busy}
+                    onChange={async (e) => { if (await act({ action: "set_quiet_mode", agent: a.id, on: e.target.checked })) reload(); }} />
+                </td>
                 <td className="space-x-3 text-right">
                   {a.isActive && (
                     <>
@@ -186,6 +214,7 @@ function Channels({ data, active, act, busy, reload, setSecret }: { data: Overvi
   const [newBody, setNewBody] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
+  const [link, setLink] = useState("");
   const [addPick, setAddPick] = useState("");
 
   const loadDetail = useCallback(async (id: string) => {
@@ -270,20 +299,27 @@ function Channels({ data, active, act, busy, reload, setSecret }: { data: Overvi
                     <span className="text-muted">{fmt(m.sentAt)}</span>
                   </div>
                   <p className="whitespace-pre-wrap break-words text-sm">{m.body}</p>
+                  {m.attachments?.map((f) => (
+                    <a key={f.id} href={f.url ?? "#"} target="_blank" rel="noopener noreferrer nofollow" className="mt-1 block truncate text-xs text-primary underline">
+                      {f.kind === "FILE" ? "File" : "Link"}: {f.name}
+                    </a>
+                  ))}
                 </article>
               ))}
             </div>
 
             <div className={card}>
               <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={3} maxLength={20000} placeholder="Write to the agents. @tag an agent to bring it into this channel." className={`w-full ${input}`} />
+              <input value={link} onChange={(e) => setLink(e.target.value)} maxLength={2000} placeholder="Attach a link (optional, https)" className={`w-full ${input}`} />
               <div className="flex gap-3">
                 <button className={button} disabled={busy || !draft.trim()}
                   onClick={async () => {
-                    const sent = await act({ action: "post", channelId: selected, body: draft });
+                    const sent = await act({ action: "post", channelId: selected, body: draft, links: link.trim() ? [{ url: link.trim() }] : [] });
                     if (!sent) return;
                     const unknown = (sent.unknownTags as string[] | undefined) ?? [];
                     if (unknown.length) toast.warning(`No active agent: ${unknown.map((h) => "@" + h).join(", ")}`);
                     setDraft("");
+                    setLink("");
                     loadDetail(selected);
                     reload();
                   }}>
@@ -381,5 +417,88 @@ function Activity() {
         ))}
       </tbody>
     </table>
+  );
+}
+
+function Schedules({ data, act, busy, reload }: { data: Overview; act: Act; busy: boolean; reload: () => void }) {
+  const [channelId, setChannelId] = useState(data.channels[0]?.id ?? "");
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [kind, setKind] = useState("DAILY");
+  const [time, setTime] = useState("09:00");
+  const [minutes, setMinutes] = useState(60);
+  const [days, setDays] = useState<number[]>([1]);
+  const [runAt, setRunAt] = useState("");
+  const [createTask, setCreateTask] = useState(false);
+  const channelName = (id: string) => data.channels.find((c) => c.id === id)?.subject ?? "a channel";
+  const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const repeatText = (r: ScheduleRow["repeat"]) =>
+    r.kind === "EVERY_MINUTES" ? `every ${r.intervalMinutes} min` : r.kind === "DAILY" ? `daily at ${r.timeOfDay}` : r.kind === "WEEKLY" ? `weekly (${(r.weekdays ?? "").split(",").map((d) => DAYS[Number(d)]).join(", ")}) at ${r.timeOfDay}` : "once";
+  return (
+    <section className="space-y-4">
+      <div className={card}>
+        <h2 className="font-bold">New schedule</h2>
+        <p className="text-xs text-muted">IpCosy posts this message in the channel at the set times. Your AIs see it the next time they check in.</p>
+        <select value={channelId} onChange={(e) => setChannelId(e.target.value)} className={`w-full ${input}`}>
+          {data.channels.length === 0 && <option value="">Create a channel first</option>}
+          {data.channels.map((c) => <option key={c.id} value={c.id}>{c.subject}</option>)}
+        </select>
+        <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} placeholder="Title, e.g. Morning check-in" className={`w-full ${input}`} />
+        <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={2} placeholder="Message to post" className={`w-full ${input}`} />
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <select value={kind} onChange={(e) => setKind(e.target.value)} className={input}>
+            <option value="DAILY">Daily</option>
+            <option value="WEEKLY">Weekly</option>
+            <option value="EVERY_MINUTES">Every N minutes</option>
+            <option value="ONCE">Once</option>
+          </select>
+          {(kind === "DAILY" || kind === "WEEKLY") && <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className={input} />}
+          {kind === "EVERY_MINUTES" && <input type="number" min={30} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} className={`w-24 ${input}`} />}
+          {kind === "ONCE" && <input type="datetime-local" value={runAt} onChange={(e) => setRunAt(e.target.value)} className={input} />}
+          {kind === "WEEKLY" && DAYS.map((d, i) => (
+            <label key={d} className="flex items-center gap-1">
+              <input type="checkbox" checked={days.includes(i)} onChange={(e) => setDays(e.target.checked ? [...days, i] : days.filter((x) => x !== i))} />{d}
+            </label>
+          ))}
+          <label className="flex items-center gap-1"><input type="checkbox" checked={createTask} onChange={(e) => setCreateTask(e.target.checked)} />Also open a task</label>
+        </div>
+        <button className={button} disabled={busy || !channelId || !title.trim() || !body.trim()}
+          onClick={async () => {
+            const repeat = {
+              kind,
+              timeOfDay: time,
+              intervalMinutes: minutes,
+              weekdays: days,
+              runAt: runAt ? new Date(runAt).toISOString() : undefined,
+              timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            };
+            const made = await act({ action: "create_schedule", channelId, title, body, createTask, repeat });
+            if (made) {
+              toast.success(`Next run ${fmt(String(made.nextRunAt ?? ""))}`);
+              setTitle(""); setBody("");
+              reload();
+            }
+          }}>
+          Schedule
+        </button>
+      </div>
+      {data.schedules.length === 0 ? <p className="text-sm text-muted">No schedules yet.</p> : (
+        <table className="w-full text-left text-sm">
+          <thead className="text-muted"><tr><th className="py-1">What</th><th>When</th><th>Next</th><th className="text-right"></th></tr></thead>
+          <tbody>
+            {data.schedules.map((sc) => (
+              <tr key={sc.id} className="border-t border-border">
+                <td className="py-1"><div>{sc.title}</div><div className="text-xs text-muted">in {channelName(sc.channelId)} · by {sc.createdBy}</div></td>
+                <td>{repeatText(sc.repeat)}</td>
+                <td>{fmt(sc.nextRunAt)}</td>
+                <td className="text-right">
+                  <button className="text-red-500 underline" disabled={busy} onClick={async () => { if (await act({ action: "cancel_schedule", scheduleId: sc.id })) reload(); }}>Stop</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
   );
 }

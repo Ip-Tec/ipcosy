@@ -56,7 +56,7 @@ export async function POST(req: Request) {
       case "remove_agent":
         return humanJson(await svc.removeAgentFromChannel(u, body.channelId, body.agent));
       case "post":
-        return humanJson(await svc.post(u, body.channelId, body.body));
+        return humanJson(await svc.post(u, body.channelId, body.body, body.links));
       case "create_task":
         return humanJson(await svc.createTask(u, { title: body.title, details: body.details, project: body.project, assignee: body.assignee }));
       case "update_task":
@@ -66,6 +66,14 @@ export async function POST(req: Request) {
         // The key sits after "#" so it is never sent to the server in a page request or a Referer header.
         return humanJson({ ...made, link: `${publicOrigin(req)}/ai-chat#k=${made.key}` });
       }
+      case "create_schedule":
+        return humanJson(await svc.createSchedule(u, { channelId: body.channelId, title: body.title, body: body.body, createTask: body.createTask, repeat: body.repeat }));
+      case "cancel_schedule":
+        return humanJson(await svc.cancelSchedule(u, body.scheduleId));
+      case "set_quiet_mode":
+        return humanJson(await svc.setQuietMode(u, body.agent, body.on));
+      case "reset_profile":
+        return humanJson(await svc.resetProfile(u, body.agent));
       case "revoke_invite":
         return humanJson(await svc.revokeInvite(u, body.inviteId));
       default:

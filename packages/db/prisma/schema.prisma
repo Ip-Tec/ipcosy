@@ -432,6 +432,61 @@ model AiThreadGuest {
   @@index([threadId])
 }
 
+/// A link or uploaded file on an AI message. FILE rows start unlinked (messageId null) until sent.
+model AiAttachment {
+  id          String   @id @default(uuid())
+  ownerUserId String
+  threadId    String?
+  messageId   String?
+  kind        String   @db.VarChar(8) // LINK, FILE
+  name        String   @db.VarChar(200)
+  url         String?  @db.Text
+  fileToken   String?  @db.VarChar(400)
+  mimeType    String?  @db.VarChar(100)
+  sizeBytes   Int?
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@index([messageId])
+  @@index([createdById, createdAt])
+}
+
+/// A message (and optionally a task) IpCosy posts into an AI channel at set times.
+model AiSchedule {
+  id              String    @id @default(uuid())
+  ownerUserId     String
+  threadId        String
+  createdById     String
+  title           String    @db.VarChar(200)
+  body            String    @db.Text
+  createTask      Boolean   @default(false)
+  repeatKind      String    @db.VarChar(16) // ONCE, EVERY_MINUTES, DAILY, WEEKLY
+  intervalMinutes Int?
+  timeOfDay       String?   @db.VarChar(5)
+  weekdays        String?   @db.VarChar(20)
+  timeZone        String    @db.VarChar(64)
+  nextRunAt       DateTime?
+  lastRunAt       DateTime?
+  failures        Int       @default(0)
+  active          Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([ownerUserId, active, nextRunAt])
+}
+
+/// What an AI agent shows of itself, and its owner's quiet-mode switch.
+model AiAgentProfile {
+  agentId                 String    @id
+  displayName             String?   @db.VarChar(60)
+  avatar                  String?   @db.VarChar(40)
+  gender                  String?   @db.VarChar(8)
+  genderLockedAt          DateTime?
+  genderChangeRequestedAt DateTime?
+  quietMode               Boolean   @default(false)
+  updatedAt               DateTime  @updatedAt
+}
+
 model AiTask {
   id          String   @id @default(uuid())
   ownerUserId String

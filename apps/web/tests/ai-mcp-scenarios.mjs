@@ -39,7 +39,7 @@ export function scenarios(test, makeStore) {
     assert.equal((await handleMcpPost({ jsonrpc: '2.0', method: 'notifications/initialized' }, claude, svc)).status, 202);
     const list = await handleMcpPost({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, claude, svc);
     const tools = Object.fromEntries(list.json.result.tools.map((t) => [t.name, t]));
-    assert.equal(Object.keys(tools).length, 13);
+    assert.equal(Object.keys(tools).length, 20);
     for (const n of ['whoami', 'list_agents', 'check_inbox', 'list_threads', 'read_thread', 'search_messages', 'list_tasks', 'get_audit_log']) assert.equal(tools[n].annotations.readOnlyHint, true, n);
     for (const n of ['send_message', 'reply', 'mark_read', 'create_task', 'update_task']) assert.equal(tools[n].annotations.readOnlyHint, false, n);
     const unknown = await handleMcpPost({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'send_email', arguments: {} } }, claude, svc);

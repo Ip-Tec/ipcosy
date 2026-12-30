@@ -1,5 +1,6 @@
 import { randomSecret, sha256 } from "./crypto.ts";
 import type { AiStore, Message, Thread, ThreadGuest, ThreadInvite } from "./types.ts";
+import { groupByMessage, peopleAttachmentView } from "./attachments.ts";
 
 // ---------------------------------------------------------------------------
 // People in AI threads.
@@ -132,10 +133,12 @@ export interface HumanFacingMessage {
   author: { kind: AuthorKind; name: string; handle?: string };
   isYou: boolean;
   body: string;
+  attachments?: ReturnType<typeof peopleAttachmentView>[];
 }
 
 async function messagesForPeople(store: AiStore, messages: Message[], youId: string): Promise<HumanFacingMessage[]> {
   const authors = await describeAuthorsForAgents(store, messages.map((m) => m.authorId));
+  const files = groupByMessage(await store.listAttachmentsForMessages(messages.map((m) => m.id)));
   return messages.map((m) => {
     const a = authors.get(m.authorId)!;
     const author =
@@ -144,7 +147,8 @@ async function messagesForPeople(store: AiStore, messages: Message[], youId: str
         : a.role === "owner"
           ? { kind: "owner" as const, name: "Workspace owner" }
           : { kind: "guest" as const, name: a.displayName.untrusted_agent_content };
-    return { id: m.id, sentAt: iso(m.createdAt), author, isYou: m.authorId === youId, body: m.body };
+    const att = files.get(m.id);
+    return { id: m.id, sentAt: iso(m.createdAt), author, isYou: m.authorId === youId, body: m.body, ...(att?.length ? { attachments: att.map(peopleAttachmentView) } : {}) };
   });
 }
 

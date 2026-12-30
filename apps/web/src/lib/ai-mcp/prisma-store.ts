@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@ipcosy/db";
-import type { AgentToken, AiStore, Message, OAuthClient, Task, TaskStatus, TokenKind } from "./types.ts";
+import type { AgentProfile, AgentToken, AiStore, Attachment, Message, Schedule, RepeatKind, OAuthClient, Task, TaskStatus, TokenKind } from "./types.ts";
 
 // Prisma implementation of AiStore. Uses only the Ai* tables.
 
@@ -17,6 +17,12 @@ function toClient(row: ClientRow): OAuthClient {
   return { ...row, redirectUris, tokenEndpointAuthMethod: row.tokenEndpointAuthMethod as OAuthClient["tokenEndpointAuthMethod"] };
 }
 
+const toAttachment = (row: Omit<Attachment, "kind"> & { kind: string }): Attachment => ({ ...row, kind: row.kind === "FILE" ? "FILE" : "LINK" });
+const toSchedule = (row: Omit<Schedule, "repeatKind"> & { repeatKind: string }): Schedule => ({ ...row, repeatKind: row.repeatKind as RepeatKind });
+const toProfile = (row: Omit<AgentProfile, "gender"> & { gender: string | null }): AgentProfile => ({
+  ...row,
+  gender: row.gender === "male" || row.gender === "female" ? row.gender : null,
+});
 const toTask = (row: Omit<Task, "status"> & { status: string }): Task => ({ ...row, status: row.status as TaskStatus });
 const toToken = <T extends { kind: string }>(row: T | null) => (row ? ({ ...row, kind: row.kind as TokenKind } as unknown as AgentToken) : null);
 
@@ -219,6 +225,48 @@ export function createPrismaStore(prisma: PrismaClient): AiStore {
     countMessagesInWorkspace: (ownerUserId, since) => prisma.aiMessage.count({ where: { createdAt: { gt: since }, thread: { ownerUserId } } }),
     countActiveApiTokens: (agentId, now) =>
       prisma.aiAgentToken.count({ where: { agentId, kind: "API", revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] } }),
+
+    createAttachment: async (data) => toAttachment(await prisma.aiAttachment.create({ data })),
+    getAttachment: async (id) => {
+      const row = await prisma.aiAttachment.findUnique({ where: { id } });
+      return row ? toAttachment(row) : null;
+    },
+    async linkUploads(ids, createdById, ownerUserId, threadId, messageId, uploadedAfter) {
+      if (ids.length === 0) return 0;
+      const r = await prisma.aiAttachment.updateMany({
+        where: { id: { in: ids }, createdById, ownerUserId, kind: "FILE", messageId: null, createdAt: { gt: uploadedAfter } },
+        data: { messageId, threadId },
+      });
+      return r.count;
+    },
+    listAttachmentsForMessages: async (messageIds) =>
+      messageIds.length === 0
+        ? []
+        : (await prisma.aiAttachment.findMany({ where: { messageId: { in: messageIds } }, orderBy: { createdAt: "asc" }, take: 500 })).map(toAttachment),
+    countUploadsSince: (createdById, since) => prisma.aiAttachment.count({ where: { createdById, kind: "FILE", createdAt: { gt: since } } }),
+
+    createSchedule: async (data) => toSchedule(await prisma.aiSchedule.create({ data })),
+    getSchedule: async (id) => {
+      const row = await prisma.aiSchedule.findUnique({ where: { id } });
+      return row ? toSchedule(row) : null;
+    },
+    listSchedules: async (ownerUserId, opts) =>
+      (await prisma.aiSchedule.findMany({ where: { ownerUserId, ...(opts?.activeOnly ? { active: true } : {}) }, orderBy: { createdAt: "desc" }, take: 100 })).map(toSchedule),
+    listDueSchedules: async (ownerUserId, now, limit) =>
+      (await prisma.aiSchedule.findMany({ where: { ownerUserId, active: true, nextRunAt: { lte: now } }, orderBy: { nextRunAt: "asc" }, take: limit })).map(toSchedule),
+    async claimSchedule(id, expectedNextRunAt, data) {
+      const r = await prisma.aiSchedule.updateMany({ where: { id, active: true, nextRunAt: expectedNextRunAt }, data });
+      return r.count === 1;
+    },
+    async updateSchedule(id, data) {
+      await prisma.aiSchedule.update({ where: { id }, data });
+    },
+
+    getProfile: async (agentId) => {
+      const row = await prisma.aiAgentProfile.findUnique({ where: { agentId } });
+      return row ? toProfile(row) : null;
+    },
+    upsertProfile: async (agentId, data) => toProfile(await prisma.aiAgentProfile.upsert({ where: { agentId }, create: { agentId, ...data }, update: data })),
 
     async logAudit(entry) {
       await prisma.aiAuditLog.create({ data: entry });
