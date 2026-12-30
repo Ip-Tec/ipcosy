@@ -15,5 +15,13 @@
     "postinstall": "pnpm -r db:generate",
     "cleanup:chats": "node --loader tsx scripts/cleanup_corrupted_chats.ts"
   },
-  "devDependencies": {}
+  "devDependencies": {},
+  "pnpm": {
+    "overrides": {
+      "defu": "^6.1.5",
+      "browserslist": "^4.28.7",
+      "source-map-js": "^1.2.2",
+      "cross-spawn": "^7.1.1"
+    }
+  }
 }

@@ -1,8 +1,8 @@
 import { WebSocket } from "ws";
 import { prisma, ChatType } from "@ipcosy/db";
 import { IpServer, MessagePayload } from "@ipcosy/ip-socket";
+import { verifySocketToken } from "@ipcosy/ip-socket/src/token";
 
-const SYSTEM_ANONYMOUS_ID = "00000000-0000-0000-0000-000000000000";
 
 class ChatServer extends IpServer {
   constructor(port: number) {
@@ -18,75 +18,67 @@ class ChatServer extends IpServer {
   private readonly RATE_WINDOW = 10000;
 
   async onMessage(ws: WebSocket, payload: MessagePayload) {
-    const visitorId = payload.visitorId;
+    if (!payload || typeof payload !== "object") return;
+    const socket = ws as any;
 
-    if (!visitorId) {
-      console.warn("Message received without visitorId");
+    // 1. Identity comes only from a signed ticket made by the web app, never from
+    // visitorId/user ids sent by the browser (anyone can type someone else's id).
+    const token = (payload as any).token;
+    if (typeof token === "string") {
+      const userId = verifySocketToken(token, process.env.SOCKET_TOKEN_SECRET);
+      if (!userId) {
+        ws.send(JSON.stringify({ type: "error", message: "Please refresh to reconnect" }));
+        return;
+      }
+      socket.userId = userId;
+    }
+    if ((payload as any).type === "identify") return;
+
+    const userId: string | undefined = socket.userId;
+    if (!userId) {
+      // Unverified sockets may only listen to the public lobby.
+      ws.send(JSON.stringify({ type: "error", message: "Please sign in or refresh to send" }));
       return;
     }
 
-    // Temporarily associate visitorId with the socket
-    (ws as any).visitorId = visitorId;
-
-    // 2. Rate Limiting Logic (based on visitorId fingerprint)
+    // 2. Rate limiting per verified user
     const now = Date.now();
-    const userRate = this.messageCounts.get(visitorId) || {
-      count: 0,
-      lastReset: now,
-    };
-
+    const userRate = this.messageCounts.get(userId) || { count: 0, lastReset: now };
     if (now - userRate.lastReset > this.RATE_WINDOW) {
       userRate.count = 0;
       userRate.lastReset = now;
     }
-
     if (userRate.count >= this.RATE_LIMIT) {
-      ws.send(
-        JSON.stringify({
-          type: "error",
-          message: "Rate limit exceeded. Slow down!",
-        }),
-      );
+      ws.send(JSON.stringify({ type: "error", message: "Rate limit exceeded. Slow down!" }));
+      return;
+    }
+    userRate.count++;
+    this.messageCounts.set(userId, userRate);
+    if (this.messageCounts.size > 10000) this.messageCounts.clear();
+
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user || user.isBanned) {
+      socket.userId = undefined;
+      ws.send(JSON.stringify({ type: "error", message: "Forbidden" }));
       return;
     }
 
-    userRate.count++;
-    this.messageCounts.set(visitorId, userRate);
-
-    // 3. Resolve or Create User
-    let user = await prisma.user.findUnique({
-      where: { id: visitorId },
-    });
-
-    if (!user) {
-      user = await prisma.user.findUnique({
-        where: { fingerprint: visitorId },
-      });
+    const text = typeof payload.text === "string" ? payload.text.slice(0, 10000) : "";
+    let fileUrl: string | undefined;
+    if (typeof payload.fileUrl === "string" && payload.fileUrl.length <= 191) {
+      try {
+        if (new URL(payload.fileUrl).protocol === "https:") fileUrl = payload.fileUrl;
+      } catch { /* ignore invalid links */ }
     }
 
-    if (!user) {
-      // Create a unique guest user for this specific visitor fingerprint
-      user = await prisma.user.create({
-        data: {
-          name: "Guest " + visitorId.substring(0, 4),
-          username: `guest_${visitorId.substring(0, 8)}`,
-          fingerprint: visitorId,
-          isPremium: false,
-        },
-      });
-    }
+    let chatId = typeof payload.chatId === "string" && payload.chatId ? payload.chatId : "mvp-lobby";
 
-    (ws as any).userId = user.id;
-
-    let chatId = payload.chatId || "mvp-lobby";
-
-    // 4. Fetch Chat and Verify Membership
+    // 3. Fetch chat and verify membership
     let chatExists = await prisma.chat.findUnique({
       where: { id: chatId },
       include: { participants: true },
     });
 
-    // Fallback for lobby
     if (!chatExists && chatId === "mvp-lobby") {
       chatExists = await prisma.chat.upsert({
         where: { id: "mvp-lobby" },
@@ -97,195 +89,109 @@ class ChatServer extends IpServer {
     }
 
     if (!chatExists) {
-      ws.send(
-        JSON.stringify({ type: "error", message: "Chat does not exist" }),
-      );
+      ws.send(JSON.stringify({ type: "error", message: "Chat does not exist" }));
       return;
     }
 
-    // Enforce Membership for Groups (Lobby is public)
-    if (chatExists.isGroup && chatId !== "mvp-lobby") {
-      const isParticipant = chatExists.participants.some(
-        (p) => p.userId === user!.id,
-      );
-      
-      const isOwner = chatExists.participants.some(
-        (p) => p.userId === user!.id && p.role === "OWNER"
-      );
-
-      console.log(`Checking membership for user ${user!.id} in chat ${chatId}. isParticipant: ${isParticipant}, isOwner: ${isOwner}`);
-
-      if (!isParticipant && !isOwner) {
-        ws.send(
-          JSON.stringify({
-            type: "error",
-            message: "You must be a member to interact here",
-          }),
-        );
+    // Every chat except the public lobby (groups, DMs and anonymous chats) needs membership.
+    if (chatId !== "mvp-lobby" && !chatExists.participants.some((p) => p.userId === user.id)) {
+      ws.send(JSON.stringify({ type: "error", message: "You must be a member to interact here" }));
+      return;
+    }
+    if (chatId !== "mvp-lobby") {
+      const blocked = await prisma.chatBlock.findUnique({ where: { chatId_userId: { chatId, userId: user.id } } });
+      if (blocked) {
+        ws.send(JSON.stringify({ type: "error", message: "You are blocked from this chat" }));
         return;
       }
     }
 
-    // 5. Handle Typing Events
+    // 4. Typing events
     if (payload.type === "typing") {
-      this.broadcastToChat(
-        chatId,
-        {
-          type: "typing",
-          visitorId,
-          isTyping: !!payload.text,
-          chatId,
-        },
-        ws,
-      );
+      this.broadcastToChat(chatId, { type: "typing", visitorId: user.email ? user.id : "anonymous", isTyping: !!text, chatId }, ws);
       return;
     }
 
-    // 6. Handle Message Events
-    if (payload.text || payload.fileUrl) {
-      // Handle Anonymous Rerouting
-      const isAnonymous = payload.isAnonymous || false;
+    // 5. Messages
+    if (!text.trim() && !fileUrl) return;
+    const isAnonymous = payload.isAnonymous === true || !user.email;
+    const targetUserId = typeof payload.targetUserId === "string" ? payload.targetUserId : undefined;
 
-      if (
-        (isAnonymous || chatExists.type === ChatType.ANONYMOUS) &&
-        !payload.chatId &&
-        payload.targetUserId
-      ) {
-        const targetUserId = payload.targetUserId;
-        const senderId = user.id;
-
-        // Find or Create Anonymous Chat
-        let existingAnonChat = await prisma.chat.findFirst({
-          where: {
-            type: ChatType.ANONYMOUS,
-            isGroup: false,
-            AND: [
-              { participants: { some: { userId: senderId } } },
-              { participants: { some: { userId: targetUserId } } },
-            ],
-          },
-          include: { participants: true },
-        });
-
-        if (existingAnonChat) {
-          chatExists = existingAnonChat;
-          chatId = chatExists.id;
-        } else {
-          // Create a NEW anonymous chat
-          chatExists = await prisma.chat.create({
-            data: {
-              type: ChatType.ANONYMOUS,
-              name: "Anonymous Message",
-              isGroup: false,
-              participants: {
-                create: [
-                  { userId: senderId, role: "MEMBER" },
-                  { userId: targetUserId, role: "OWNER" },
-                ],
-              },
-            },
-            include: { participants: true },
-          });
-          chatId = chatExists.id;
-        }
-      } else if (!payload.chatId && payload.targetUserId) {
-        // Handle starting a regular DM (if not forced anonymous)
-        const targetUserId = payload.targetUserId;
-        const senderId = user.id;
-
-        let existingDm = await prisma.chat.findFirst({
-          where: {
-            type: ChatType.DM,
-            isGroup: false,
-            AND: [
-              { participants: { some: { userId: senderId } } },
-              { participants: { some: { userId: targetUserId } } },
-            ],
-          },
-          include: { participants: true },
-        });
-
-        if (existingDm) {
-          chatExists = existingDm;
-          chatId = chatExists.id;
-        } else {
-          chatExists = await prisma.chat.create({
-            data: {
-              type: ChatType.DM,
-              isGroup: false,
-              participants: {
-                create: [
-                  { userId: senderId, role: "OWNER" },
-                  { userId: targetUserId, role: "OWNER" },
-                ],
-              },
-            },
-            include: { participants: true },
-          });
-          chatId = chatExists.id;
-        }
+    if (!payload.chatId && targetUserId && targetUserId !== user.id) {
+      const target = await prisma.user.findUnique({ where: { id: targetUserId }, select: { id: true, isBanned: true } });
+      if (!target || target.isBanned) {
+        ws.send(JSON.stringify({ type: "error", message: "User not found" }));
+        return;
       }
-
-      const meta = ((payload as any).metadata as any) || {};
-
-      const message = await prisma.message.create({
-        data: {
-          content: payload.text || "",
-          fileUrl: payload.fileUrl,
-          userId: user.id,
-          chatId: chatId,
-          isAnonymous: isAnonymous,
-          // Map metadata to existing columns
-          deviceId: visitorId,
-          deviceType: meta.deviceType,
-          deviceOS: meta.deviceOS,
-          browser: meta.browser,
-          city: meta.city,
-          country: meta.country,
-          ipAddress: meta.ip,
-          userAgent: meta.userAgent,
+      const type = isAnonymous ? ChatType.ANONYMOUS : ChatType.DM;
+      const existing = await prisma.chat.findFirst({
+        where: {
+          type,
+          isGroup: false,
+          AND: [
+            { participants: { some: { userId: user.id } } },
+            { participants: { some: { userId: targetUserId } } },
+          ],
         },
+        include: { participants: true },
       });
-
-      // 4c. Create Notifications for others
-      if (chatId !== "mvp-lobby") {
-        const otherParticipants = chatExists.participants.filter(
-          (p) => p.userId !== user!.id,
-        );
-
-        const senderName = isAnonymous
-          ? "Anonymous"
-          : user.username || user.name || "A member";
-
-        for (const p of otherParticipants) {
-          // Check if user has notifications enabled?
-          // (Simplified for now, just create the record)
-          await prisma.notification.create({
-            data: {
-              userId: p.userId,
-              type: "NEW_MESSAGE",
-              title: `New message from ${senderName}`,
-              body: (payload.text || "Shared a file").substring(0, 100),
-              messageId: message.id,
-              chatId: chatId,
-            },
-          });
-        }
-      }
-
-      // 5. Broadcast to participants only
-      const echoPayload: any = { ...payload, chatId };
-
-      // Sanitization: If anonymous, strip identifying fields from the broadcast payload
-      if (isAnonymous) {
-        delete echoPayload.visitorId;
-        echoPayload.username = "Anonymous";
-        echoPayload.image = null;
-        if (echoPayload.alias) echoPayload.alias = "Anonymous";
-      }
-
-      this.broadcastToChat(chatId, { type: "echo", data: echoPayload }, ws);
+      chatExists = existing || await prisma.chat.create({
+        data: {
+          type,
+          name: isAnonymous ? "Anonymous Message" : undefined,
+          isGroup: false,
+          participants: {
+            create: [
+              { userId: user.id, role: isAnonymous ? "MEMBER" : "OWNER" },
+              { userId: targetUserId, role: "OWNER" },
+            ],
+          },
+        },
+        include: { participants: true },
+      });
+      chatId = chatExists.id;
     }
+
+    const message = await prisma.message.create({
+      data: {
+        content: text,
+        fileUrl,
+        userId: user.id,
+        chatId,
+        isAnonymous,
+        // Device and location details sent by the browser can be forged, so they are not stored here.
+      },
+    });
+
+    if (chatId !== "mvp-lobby") {
+      const senderName = isAnonymous ? "Anonymous" : user.username || user.name || "A member";
+      for (const p of chatExists.participants.filter((p) => p.userId !== user.id)) {
+        await prisma.notification.create({
+          data: {
+            userId: p.userId,
+            type: "NEW_MESSAGE",
+            title: `New message from ${senderName}`,
+            body: (text || "Shared a file").substring(0, 100),
+            messageId: message.id,
+            chatId,
+          },
+        });
+      }
+    }
+
+    // 6. Broadcast a payload built on the server, so the browser can't fake names or ids.
+    const echoPayload = {
+      id: message.id,
+      chatId,
+      text,
+      fileUrl,
+      isAnonymous,
+      visitorId: isAnonymous ? undefined : user.id,
+      username: isAnonymous ? "Anonymous" : user.username || user.name || "A member",
+      alias: isAnonymous ? "Anonymous" : user.username || user.name || "A member",
+      image: isAnonymous ? null : user.image,
+    };
+    this.broadcastToChat(chatId, { type: "echo", data: echoPayload }, ws);
   }
 
   private async broadcastToChat(
@@ -345,6 +251,12 @@ if (!process.env.DATABASE_URL) {
     "Please add DATABASE_URL to your environment variables on Render.",
   );
   process.exit(1);
+}
+
+if (!process.env.SOCKET_TOKEN_SECRET || process.env.SOCKET_TOKEN_SECRET.length < 32) {
+  console.warn(
+    "SOCKET_TOKEN_SECRET is missing or short: sockets can listen to the lobby but nobody can send until it is set.",
+  );
 }
 
 const server = new ChatServer(port);

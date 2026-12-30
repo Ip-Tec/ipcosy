@@ -8,8 +8,22 @@ import { validateSharedCity } from "@/lib/shared-city";
 
 export async function POST(req: Request) {
   try {
+    // Same-origin only, so other sites can't send messages from a visitor's browser.
+    if (req.headers.get("origin") !== new URL(req.url).origin) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
     const session = await getServerSession(authOptions);
-    const { targetUserId, content, fileUrl, sharedCity: rawCity } = await req.json();
+    const body = await req.json().catch(() => null);
+    const { targetUserId, content, fileUrl, sharedCity: rawCity } = body || {};
+    if (typeof targetUserId !== "string" || targetUserId.length > 64 ||
+        (content !== undefined && (typeof content !== "string" || content.length > 10000)) ||
+        (fileUrl !== undefined && fileUrl !== null && (typeof fileUrl !== "string" || fileUrl.length > 191))) {
+      return NextResponse.json({ error: "Invalid message" }, { status: 400 });
+    }
+    if (fileUrl) {
+      try { if (new URL(fileUrl).protocol !== "https:") throw new Error(); }
+      catch { return NextResponse.json({ error: "Invalid attachment" }, { status: 400 }); }
+    }
     let sharedCity;
     try { sharedCity = validateSharedCity(rawCity); }
     catch { return NextResponse.json({ error: "Invalid shared city" }, { status: 400 }); }
@@ -22,6 +36,11 @@ export async function POST(req: Request) {
     }
 
     // Capture metadata from request
+    const target = await prisma.user.findUnique({ where: { id: targetUserId }, select: { isBanned: true } });
+    if (!target || target.isBanned) {
+      return NextResponse.json({ error: "User not found" }, { status: 404 });
+    }
+
     const metadata = await captureMessageMetadata(sharedCity);
 
     if (session?.user && (session.user as any).id === targetUserId) {
@@ -109,7 +128,7 @@ export async function POST(req: Request) {
         }
       }
 
-      if (!fingerprint) {
+      if (!fingerprint || !/^[a-zA-Z0-9_-]{8,128}$/.test(fingerprint)) {
         console.warn("Messaging attempt without fingerprint");
         return NextResponse.json(
           { error: "Anonymous messaging requires browser fingerprint. Please enable cookies." },
@@ -228,7 +247,7 @@ export async function POST(req: Request) {
   } catch (error) {
     console.error("Error in api/u/message:", error);
     return NextResponse.json(
-      { error: "Server error", details: (error as any).message },
+      { error: "Server error" },
       { status: 500 },
     );
   }

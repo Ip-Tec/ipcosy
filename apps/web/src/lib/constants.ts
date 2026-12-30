@@ -4,5 +4,4 @@ export const APP_NAME = "IPCosy Desktop";
 export const SUPER_ADMIN_EMAILS = [
   "iptecdev@gmail.com",
   "otakhorpeter@gmail.com",
-  "support@ipcosy.com", // Example support email
 ];

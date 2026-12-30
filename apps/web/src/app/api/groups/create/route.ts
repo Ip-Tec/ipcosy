@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
     const { name } = await req.json();
     console.log(`Creating group: ${name} for user: ${userId}`);
 
-    if (!name || typeof name !== "string") {
+    if (!name || typeof name !== "string" || !name.trim() || name.length > 100) {
       return NextResponse.json(
         { error: "Invalid group name" },
         { status: 400 },
@@ -101,7 +101,7 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     console.error("Group creation error:", error);
     return NextResponse.json(
-      { error: "Internal Server Error", details: (error as any).message },
+      { error: "Internal Server Error" },
       { status: 500 },
     );
   }

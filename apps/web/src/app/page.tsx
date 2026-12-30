@@ -174,15 +174,17 @@ function HomeContent() {
       autoConnect: true,
     });
 
-    socketRef.current.on("connect", () => {
+    socketRef.current.on("connect", async () => {
       console.log("Connected to WebSocket");
-      if (visitorId) {
-        socketRef.current?.send({
-          visitorId,
-          type: "identify",
-          chatId: "mvp-lobby", // Default context
-        } as any);
-      }
+      if (!visitorId) return;
+      // The socket server only trusts a signed ticket from our own API.
+      try {
+        const res = await fetch("/api/socket/token", { cache: "no-store" });
+        const data = res.ok ? await res.json() : null;
+        if (data?.token) {
+          socketRef.current?.send({ type: "identify", token: data.token, chatId: "mvp-lobby" });
+        }
+      } catch { /* Live updates are optional; messages still load by polling. */ }
     });
 
     socketRef.current.on("error", (err) => {
