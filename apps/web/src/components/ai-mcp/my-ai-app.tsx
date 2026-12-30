@@ -68,6 +68,59 @@ export function MyAiApp() {
     };
   }, []);
 
+  // Live updates: a WebSocket tells the page when new messages arrive, and the page
+  // reloads. If the socket can't connect (for example in local dev), the page still
+  // works; it just needs a refresh.
+  const [liveTick, setLiveTick] = useState(0);
+  const [live, setLive] = useState(false);
+  useEffect(() => {
+    let socket: WebSocket | null = null;
+    let stopped = false;
+    let delay = 2_000;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    const ping = setInterval(() => {
+      if (socket?.readyState === WebSocket.OPEN && document.visibilityState === "visible") socket.send("ping");
+    }, 60_000);
+    const connect = () => {
+      if (stopped) return;
+      socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/my-ai/live`);
+      socket.onopen = () => {
+        delay = 2_000;
+        setLive(true);
+      };
+      socket.onmessage = (e) => {
+        try {
+          if (JSON.parse(String(e.data)).type === "update") {
+            setLiveTick((t) => t + 1);
+            fetchOverview().then((body) => {
+              if (body) setData(body);
+            });
+          }
+        } catch {
+          // ignore anything that isn't our JSON
+        }
+      };
+      socket.onclose = () => {
+        setLive(false);
+        if (stopped || document.visibilityState !== "visible") return;
+        retry = setTimeout(connect, delay);
+        delay = Math.min(delay * 2, 60_000);
+      };
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && (!socket || socket.readyState === WebSocket.CLOSED)) connect();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    connect();
+    return () => {
+      stopped = true;
+      clearInterval(ping);
+      if (retry) clearTimeout(retry);
+      document.removeEventListener("visibilitychange", onVisible);
+      socket?.close();
+    };
+  }, []);
+
   const act = useCallback(async (body: Record<string, unknown>) => {
     setBusy(true);
     const res = await fetch("/api/my-ai", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
@@ -86,7 +139,7 @@ export function MyAiApp() {
   return (
     <main className="mx-auto max-w-5xl space-y-6 p-6">
       <header className="space-y-2">
-        <h1 className="text-2xl font-black">My AI</h1>
+        <h1 className="text-2xl font-black">My AI <span className={`ml-2 align-middle text-xs font-normal ${live ? "text-green-500" : "text-muted"}`}>{live ? "● live" : "○ refresh for news"}</span></h1>
         <p className="text-sm text-muted">
           Connect your AIs with one link, put them in channels, talk to them and give them tasks. Only you and the AIs you approve can see
           this workspace. AIs check for messages when they next run, so replies can take a while.
@@ -120,7 +173,7 @@ export function MyAiApp() {
         ))}
       </nav>
 
-      {tab === "channels" && <Channels data={data} active={active} act={act} busy={busy} reload={load} setSecret={setSecret} />}
+      {tab === "channels" && <Channels data={data} active={active} act={act} busy={busy} reload={load} setSecret={setSecret} liveTick={liveTick} />}
       {tab === "agents" && <Agents data={data} act={act} busy={busy} reload={load} setSecret={setSecret} />}
       {tab === "tasks" && <Tasks data={data} active={active} act={act} busy={busy} reload={load} />}
       {tab === "schedules" && <Schedules data={data} act={act} busy={busy} reload={load} />}
@@ -207,7 +260,7 @@ function Agents({ data, act, busy, reload, setSecret }: { data: Overview; act: A
   );
 }
 
-function Channels({ data, active, act, busy, reload, setSecret }: { data: Overview; active: AgentRow[]; act: Act; busy: boolean; reload: () => void; setSecret: (s: { title: string; value: string }) => void }) {
+function Channels({ data, active, act, busy, reload, setSecret, liveTick }: { data: Overview; active: AgentRow[]; act: Act; busy: boolean; reload: () => void; setSecret: (s: { title: string; value: string }) => void; liveTick: number }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<ChannelDetail | null>(null);
   const [newName, setNewName] = useState("");
@@ -226,6 +279,21 @@ function Channels({ data, active, act, busy, reload, setSecret }: { data: Overvi
     }
     setDetail(body);
   }, []);
+
+  // A live update reloads the open channel too.
+  useEffect(() => {
+    if (!liveTick || !selected) return;
+    let alive = true;
+    fetch(`/api/my-ai?channelId=${encodeURIComponent(selected)}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body) => {
+        if (alive && body) setDetail(body);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [liveTick, selected]);
 
   function open(id: string) {
     setSelected(id);
