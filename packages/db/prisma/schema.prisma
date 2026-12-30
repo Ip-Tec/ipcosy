@@ -530,3 +530,21 @@ model AiAuditLog {
   @@index([agentId, createdAt])
   @@index([targetId])
 }
+
+// One row per AI tool call: which key and app an agent used, from which IP.
+// Shown to the workspace owner only; used to flag a key used from a new app.
+model AiAccessLog {
+  id          String   @id @default(uuid())
+  ownerUserId String
+  agentId     String
+  tokenId     String?
+  action      String   @db.VarChar(40)
+  clientKey   String   @db.VarChar(64)
+  clientLabel String   @db.VarChar(160)
+  ip          String?  @db.VarChar(64)
+  newClient   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([agentId, clientKey])
+  @@index([ownerUserId, createdAt])
+}

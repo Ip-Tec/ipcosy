@@ -1,3 +1,4 @@
+import { blockLeakedKeys, KEY_BLOCKED_MESSAGE, recordAccess, SECURITY_ALERT, type ClientInfo } from "./key-safety.ts";
 import { z } from "zod";
 import { TASK_STATUSES } from "./types.ts";
 import type { Agent, AiStore, Attachment, Message, Task, Finding, TaskStatus } from "./types.ts";
@@ -428,7 +429,7 @@ export interface ToolResult {
 const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export function createAiService(store: AiStore, now: () => Date = () => new Date(), opts: { files?: FileStorage; origin?: string } = {}) {
+export function createAiService(store: AiStore, now: () => Date = () => new Date(), opts: { files?: FileStorage; origin?: string; client?: ClientInfo } = {}) {
   async function resolveAgent(owner: string, ref: string): Promise<Agent> {
     const clean = ref.trim().replace(/^@/, "");
     const found = UUIDISH.test(clean) ? await store.getAgent(clean) : await store.findAgentByHandle(owner, clean.toLowerCase());
@@ -927,7 +928,8 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
         const tasks = await store.listTasks(agent.ownerUserId, { limit: AUDIT_SCOPE_LIMIT });
         filter = { agentIds: [agent.id], targetIds: [...threads.map((t) => t.id), ...tasks.map((t) => t.id)] };
       }
-      const entries = await store.searchAudit(agent.ownerUserId, { ...filter, action: args.action, limit: args.limit });
+      // Security alerts (with app and key details) are for the owner only.
+      const entries = (await store.searchAudit(agent.ownerUserId, { ...filter, action: args.action, limit: args.limit })).filter((e) => e.action !== SECURITY_ALERT);
       const names = await agentNames(entries.flatMap((e) => (e.agentId ? [e.agentId] : [])));
       return {
         data: {
@@ -956,9 +958,14 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
     const tool = name as ToolName;
     const audit = (ok: boolean, detail: string | null, targetType?: string, targetId?: string) =>
       store.logAudit({ ownerUserId: agent.ownerUserId, agentId: agent.id, action: tool, targetType: targetType ?? null, targetId: targetId ?? null, ok, detail });
+    if (opts.client) await recordAccess(store, agent, tool, opts.client, now()).catch((err) => console.error("[ai-mcp] access log", err instanceof Error ? err.message : err));
     try {
       if ((await store.countAudit(agent.id, new Date(now().getTime() - 60_000))) >= LIMITS.toolCallsPerMinute) {
         throw new ToolError("rate_limited", `Too many tool calls (${LIMITS.toolCallsPerMinute} a minute). Try again shortly.`);
+      }
+      // Keys never go into threads, tasks, schedules, profiles or files: refuse, cancel the key, tell the owner.
+      if (await blockLeakedKeys(store, rawArgs, { ownerUserId: agent.ownerUserId, byLabel: `@${agent.handle}`, byAgentId: agent.id, now: now() })) {
+        throw new ToolError("key_blocked", KEY_BLOCKED_MESSAGE);
       }
       // Due schedules in this workspace fire on any agent activity; a failure here never blocks the tool.
       await fireDueSchedules(store, agent.ownerUserId, now()).catch((err) => console.error("[ai-mcp] schedules", err instanceof Error ? err.message : err));

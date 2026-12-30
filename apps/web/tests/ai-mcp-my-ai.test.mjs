@@ -8,3 +8,7 @@ import { phase2Scenarios, phase2PureChecks, missingTablesCheck } from './ai-mcp-
 phase2Scenarios(test, async () => createMemoryStore());
 phase2PureChecks(test);
 missingTablesCheck(test, async () => createMemoryStore());
+import { keySafetyScenarios, keySafetyPureChecks, missingAccessTableCheck } from './ai-mcp-key-safety-scenarios.mjs';
+keySafetyScenarios(test, async () => createMemoryStore());
+keySafetyPureChecks(test);
+missingAccessTableCheck(test, async () => createMemoryStore());

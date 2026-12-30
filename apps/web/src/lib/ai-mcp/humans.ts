@@ -1,3 +1,4 @@
+import { blockLeakedKeys, KEY_BLOCKED_MESSAGE } from "./key-safety.ts";
 import { randomSecret, sha256 } from "./crypto.ts";
 import type { AiStore, Message, Thread, ThreadGuest, ThreadInvite } from "./types.ts";
 import { groupByMessage, optionalRead, peopleAttachmentView } from "./attachments.ts";
@@ -218,8 +219,14 @@ export function createHumanService(store: AiStore, now: () => Date = () => new D
     };
   }
 
+  /** Refuses text that holds an IpCosy key, and cancels the key (see key-safety.ts). */
+  async function noKeys(value: unknown, ownerUserId: string, byLabel: string) {
+    if (await blockLeakedKeys(store, value, { ownerUserId, byLabel, now: now() })) throw new HumanError("key_blocked", KEY_BLOCKED_MESSAGE, 400);
+  }
+
   async function ownerPost(ownerUserId: string, threadId: string, rawBody: unknown) {
     const thread = await ownerThread(ownerUserId, threadId);
+    await noKeys(rawBody, ownerUserId, "you");
     const body = cleanBody(rawBody, HUMAN_LIMITS.ownerMaxBodyChars);
     const authorId = OWNER_AUTHOR_PREFIX + ownerUserId;
     const t = now();
@@ -329,6 +336,7 @@ export function createHumanService(store: AiStore, now: () => Date = () => new D
 
   async function guestPost(authorization: string | null, rawBody: unknown) {
     const { guest, invite, thread } = await requireGuest(authorization);
+    await noKeys(rawBody, invite.ownerUserId, "a guest");
     const body = cleanBody(rawBody, HUMAN_LIMITS.guestMaxBodyChars);
     const authorId = GUEST_AUTHOR_PREFIX + guest.id;
     const t = now();

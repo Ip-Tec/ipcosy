@@ -1,5 +1,5 @@
 import { isAllowedRedirectUri, randomSecret, safeEqual, sha256, toHandle, verifyPkce } from "./crypto.ts";
-import type { Agent, AiStore, OAuthClient } from "./types.ts";
+import type { Agent, AgentToken, AiStore, OAuthClient } from "./types.ts";
 
 // OAuth 2.1 for remote MCP clients (ChatGPT, Claude): dynamic client
 // registration, authorization code + PKCE (S256), refresh token rotation.
@@ -290,8 +290,8 @@ export async function revokeTokenRequest(store: AiStore, form: Record<string, st
 
 // --- Bearer tokens on /api/mcp ----------------------------------------------
 
-/** Returns the agent for a bearer token (OAuth access token or long-lived agent token), or null. */
-export async function agentFromBearer(store: AiStore, authorization: string | null, now: Date): Promise<Agent | null> {
+/** Returns the agent and the token it signed in with, for a bearer token (OAuth access token or long-lived agent key), or null. */
+export async function authFromBearer(store: AiStore, authorization: string | null, now: Date): Promise<{ agent: Agent; token: AgentToken } | null> {
   const m = /^Bearer\s+([A-Za-z0-9_\-.~+/]+=*)$/i.exec(authorization?.trim() ?? "");
   if (!m) return null;
   const token = await store.findTokenByHash(sha256(m[1]));
@@ -300,13 +300,28 @@ export async function agentFromBearer(store: AiStore, authorization: string | nu
   const agent = await store.getAgent(token.agentId);
   if (!agent || !agent.isActive) return null;
   store.touchToken(token.id, now).catch(() => {});
-  return agent;
+  return { agent, token };
 }
 
-/** Long-lived token for clients that send a fixed header. Shown once; only the hash is kept. */
-export async function mintAgentToken(store: AiStore, agentId: string, label: string | null) {
+/** Returns the agent for a bearer token, or null. */
+export async function agentFromBearer(store: AiStore, authorization: string | null, now: Date): Promise<Agent | null> {
+  return (await authFromBearer(store, authorization, now))?.agent ?? null;
+}
+
+/** How long a new long-lived key may last. Owners pick one; 90 days unless they choose otherwise. */
+export const API_KEY_LIFETIMES_DAYS = [30, 90, 365] as const;
+export const DEFAULT_API_KEY_DAYS = 90;
+
+export function apiKeyExpiry(days: unknown, now: Date): Date {
+  const n = Number(days);
+  const d = (API_KEY_LIFETIMES_DAYS as readonly number[]).includes(n) ? n : DEFAULT_API_KEY_DAYS;
+  return new Date(now.getTime() + d * 24 * 60 * 60 * 1000);
+}
+
+/** Long-lived key for clients that send a fixed header. Shown once; only the hash is kept. */
+export async function mintAgentToken(store: AiStore, agentId: string, label: string | null, expiresAt: Date | null = null) {
   const token = randomSecret(TOKEN_PREFIX.API);
-  await store.createToken({ agentId, kind: "API", tokenHash: sha256(token), label: label?.slice(0, 80) || null });
+  await store.createToken({ agentId, kind: "API", tokenHash: sha256(token), label: label?.slice(0, 80) || null, expiresAt });
   return token;
 }
 

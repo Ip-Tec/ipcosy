@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { aiMcpEnabled, currentAdmin, getStore } from "@/lib/ai-mcp/http.ts";
-import { createAgentForOwner, mintAgentToken, OAuthError } from "@/lib/ai-mcp/oauth.ts";
+import { apiKeyExpiry, createAgentForOwner, mintAgentToken, OAuthError } from "@/lib/ai-mcp/oauth.ts";
 
 // Admin-only management of the owner's AI agents. Session cookie + admin email required.
 
@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 const action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("create"), name: z.string().min(2).max(80), description: z.string().max(500).optional() }),
-  z.object({ action: z.literal("mint_token"), agentId: z.string().min(1).max(64), label: z.string().max(80).optional() }),
+  z.object({ action: z.literal("mint_token"), agentId: z.string().min(1).max(64), label: z.string().max(80).optional(), expiresInDays: z.number().int().optional() }),
   z.object({ action: z.literal("disable"), agentId: z.string().min(1).max(64) }),
   z.object({ action: z.literal("enable"), agentId: z.string().min(1).max(64) }),
   z.object({ action: z.literal("revoke_tokens"), agentId: z.string().min(1).max(64) }),
@@ -51,7 +51,7 @@ export async function POST(req: Request) {
     switch (body.action) {
       case "mint_token": {
         if (!agent.isActive) return NextResponse.json({ error: "Enable the agent first" }, { status: 400 });
-        const token = await mintAgentToken(store, agent.id, body.label ?? null);
+        const token = await mintAgentToken(store, agent.id, body.label ?? null, apiKeyExpiry(body.expiresInDays, now));
         await audit("admin_mint_token", agent.id);
         // Shown once. Only its hash is stored.
         return NextResponse.json({ token }, { headers: { "Cache-Control": "no-store" } });

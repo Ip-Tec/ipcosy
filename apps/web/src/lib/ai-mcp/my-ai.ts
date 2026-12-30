@@ -1,5 +1,6 @@
 import { createHumanService, HumanError, OWNER_AUTHOR_PREFIX, describeAuthorsForAgents } from "./humans.ts";
-import { createAgentForOwner, mintAgentToken, OAuthError } from "./oauth.ts";
+import { apiKeyExpiry, createAgentForOwner, mintAgentToken, OAuthError } from "./oauth.ts";
+import { blockLeakedKeys, KEY_BLOCKED_MESSAGE, SECURITY_ALERT } from "./key-safety.ts";
 import { TASK_STATUSES } from "./types.ts";
 import type { Agent, AiStore, Task, TaskStatus, Thread } from "./types.ts";
 import { WORKSPACE_LIMITS, parseMentions } from "./workspace-limits.ts";
@@ -52,6 +53,11 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
 
   const audit = (userId: string, action: string, targetType: string | null, targetId: string | null, detail: string | null = null) =>
     store.logAudit({ ownerUserId: userId, agentId: null, action, targetType, targetId, ok: true, detail });
+
+  /** Refuses text that holds an IpCosy key, and cancels the key (see key-safety.ts). */
+  async function noKeys(value: unknown, userId: string) {
+    if (await blockLeakedKeys(store, value, { ownerUserId: userId, byLabel: "you", now: now() })) throw new HumanError("key_blocked", KEY_BLOCKED_MESSAGE, 400);
+  }
 
   function requireUser(user: MyAiUser | null): MyAiUser {
     if (!user?.userId) throw new HumanError("unauthorized", "Sign in first.", 401);
@@ -132,6 +138,7 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
         isActive: a.isActive,
         createdAt: iso(a.createdAt),
         liveTokens: await store.countActiveTokens(a.id, at),
+        keys: (await store.listActiveApiTokens(a.id, at)).map((t) => ({ label: t.label, createdAt: iso(t.createdAt), expiresAt: iso(t.expiresAt) })),
         profile: p
           ? { displayName: p.displayName, avatar: p.avatar, gender: p.gender, genderChangeRequested: !!p.genderChangeRequestedAt, quietMode: p.quietMode }
           : { displayName: null, avatar: null, gender: null, genderChangeRequested: false, quietMode: false },
@@ -150,12 +157,27 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
     const tasks = [];
     for (const t of await store.listTasks(userId, { limit: 50 })) tasks.push(await taskView(t));
     const { threads } = await people.ownerListThreads(userId, 50);
+    const handles = new Map((await store.listAgents(userId)).map((a) => [a.id, a.handle]));
+    const alerts = (await optionalRead(() => store.listAuditByAction(userId, SECURITY_ALERT, 20), [])).map((e) => ({
+      at: iso(e.createdAt),
+      agent: e.targetType === "agent" && e.targetId ? (handles.get(e.targetId) ?? null) : null,
+      text: e.detail,
+    }));
+    const access = (await optionalRead(() => store.listAccess(userId, 50), [])).map((e) => ({
+      at: iso(e.createdAt),
+      agent: handles.get(e.agentId) ?? null,
+      action: e.action,
+      app: e.clientLabel,
+      ip: e.ip,
+      newApp: e.newClient,
+    }));
     return {
       mcpUrl: `${origin}/api/mcp`,
       agents,
       channels: threads,
       tasks,
       schedules,
+      security: { alerts, access },
       limits: { ...WORKSPACE_LIMITS, maxAgentsPerUser: isAdmin ? null : WORKSPACE_LIMITS.maxAgentsPerUser },
     };
   }
@@ -172,6 +194,7 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
   /** Adds an agent by hand, for AI apps that send a fixed token instead of signing in. */
   async function createAgent(user: MyAiUser | null, input: { name?: unknown; description?: unknown }) {
     const u = requireUser(user);
+    await noKeys(input, u.userId);
     await checkAgentCap(u);
     const name = cleanText(input.name, 80, "agent name", true)!;
     const description = cleanText(input.description, 500, "description", false);
@@ -186,16 +209,32 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
     return { agent: { id: agent.id, name: agent.name, handle: agent.handle } };
   }
 
-  /** A long-lived token for one agent. Shown once; only its hash is kept. */
-  async function mintToken(user: MyAiUser | null, agentRef: unknown, label: unknown) {
+  /** A long-lived key for one agent. Shown once; only its hash is kept. Expires after 30, 90 (default) or 365 days. */
+  async function mintToken(user: MyAiUser | null, agentRef: unknown, label: unknown, expiresInDays?: unknown) {
     const { userId } = requireUser(user);
     const agent = await myAgent(userId, agentRef, { active: true });
     if ((await store.countActiveApiTokens(agent.id, now())) >= WORKSPACE_LIMITS.maxApiTokensPerAgent) {
-      throw new HumanError("too_many_tokens", `@${agent.handle} already has ${WORKSPACE_LIMITS.maxApiTokensPerAgent} live tokens. Revoke the agent and add it again to start over.`);
+      throw new HumanError("too_many_tokens", `@${agent.handle} already has ${WORKSPACE_LIMITS.maxApiTokensPerAgent} live keys. Rotate its key to start over with one.`);
     }
-    const token = await mintAgentToken(store, agent.id, cleanText(label, 80, "label", false));
-    await audit(userId, "owner_mint_token", "agent", agent.id);
-    return { token, agent: { id: agent.id, handle: agent.handle } };
+    const expiresAt = apiKeyExpiry(expiresInDays, now());
+    const token = await mintAgentToken(store, agent.id, cleanText(label, 80, "label", false), expiresAt);
+    await audit(userId, "owner_mint_token", "agent", agent.id, `expires ${expiresAt.toISOString().slice(0, 10)}`);
+    return { token, expiresAt: iso(expiresAt), agent: { id: agent.id, handle: agent.handle } };
+  }
+
+  /**
+   * Cancels every key and sign-in the agent has and gives it one new key, shown once.
+   * The agent stays on; any app still holding an old key or sign-in is locked out
+   * and must be set up again with the new key (or by signing in again).
+   */
+  async function rotateKey(user: MyAiUser | null, agentRef: unknown, expiresInDays?: unknown) {
+    const { userId } = requireUser(user);
+    const agent = await myAgent(userId, agentRef, { active: true });
+    const revoked = await store.revokeAgentTokens(agent.id, now());
+    const expiresAt = apiKeyExpiry(expiresInDays, now());
+    const token = await mintAgentToken(store, agent.id, "rotated", expiresAt);
+    await audit(userId, "owner_rotate_key", "agent", agent.id, `${revoked} old keys and sign-ins cancelled`);
+    return { token, expiresAt: iso(expiresAt), oldKeysCancelled: revoked, agent: { id: agent.id, handle: agent.handle } };
   }
 
   /** Turns the agent off and revokes every token it has, at once. */
@@ -213,6 +252,7 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
   /** Creates a channel with the chosen agents (and any @tagged in the first message). */
   async function createChannel(user: MyAiUser | null, input: { name?: unknown; body?: unknown; agents?: unknown }) {
     const { userId } = requireUser(user);
+    await noKeys(input, userId);
     const name = cleanText(input.name, 200, "channel name", true)!;
     const body = cleanBody(input.body, 20_000);
     const picked = new Map<string, Agent>();
@@ -266,6 +306,7 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
   /** Posts as the person. Agents @tagged in the text are added to the channel first. */
   async function post(user: MyAiUser | null, threadId: unknown, rawBody: unknown, rawLinks?: unknown) {
     const { userId } = requireUser(user);
+    await noKeys([rawBody, rawLinks], userId);
     const thread = await myThread(userId, threadId);
     const body = cleanBody(rawBody, 20_000);
     const links: Array<{ url: string; name: string }> = [];
@@ -307,6 +348,7 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
 
   async function createTask(user: MyAiUser | null, input: { title?: unknown; details?: unknown; project?: unknown; assignee?: unknown }) {
     const { userId } = requireUser(user);
+    await noKeys(input, userId);
     const title = cleanText(input.title, 200, "task title", true)!;
     const details = typeof input.details === "string" && input.details.trim() ? cleanBody(input.details, 20_000) : null;
     const project = cleanText(input.project, 80, "project label", false);
@@ -319,6 +361,7 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
   /** The person can change any task in their workspace and add notes to it. */
   async function updateTask(user: MyAiUser | null, input: { taskId?: unknown; status?: unknown; assignee?: unknown; finding?: unknown }) {
     const { userId } = requireUser(user);
+    await noKeys(input, userId);
     let task = await myTask(userId, input.taskId);
     const changes: { status?: TaskStatus; assigneeId?: string | null } = {};
     if (input.status !== undefined) {
@@ -338,6 +381,7 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
 
   async function createSchedule(user: MyAiUser | null, input: { channelId?: unknown; title?: unknown; body?: unknown; createTask?: unknown; repeat?: unknown }) {
     const { userId } = requireUser(user);
+    await noKeys(input, userId);
     const thread = await myThread(userId, input.channelId);
     const title = cleanText(input.title, 200, "schedule title", true)!;
     const body = cleanBody(input.body, 20_000);
@@ -413,7 +457,7 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
         at: iso(e.createdAt),
         by: e.agentId
           ? { kind: "agent", name: byId.get(e.agentId)?.name ?? "Unknown agent", handle: byId.get(e.agentId)?.handle ?? null }
-          : { kind: e.action.startsWith("guest_") ? "guest" : "owner" },
+          : { kind: e.action.startsWith("guest_") ? "guest" : e.action === SECURITY_ALERT ? "system" : "owner" },
         action: e.action,
         targetType: e.targetType,
         targetId: e.targetId,
@@ -437,6 +481,7 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
     overview,
     createAgent,
     mintToken,
+    rotateKey,
     revokeAgent,
     createChannel,
     addAgentToChannel,

@@ -225,6 +225,14 @@ export function createPrismaStore(prisma: PrismaClient): AiStore {
     countMessagesInWorkspace: (ownerUserId, since) => prisma.aiMessage.count({ where: { createdAt: { gt: since }, thread: { ownerUserId } } }),
     countActiveApiTokens: (agentId, now) =>
       prisma.aiAgentToken.count({ where: { agentId, kind: "API", revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] } }),
+    listActiveApiTokens: async (agentId, now) =>
+      (
+        await prisma.aiAgentToken.findMany({
+          where: { agentId, kind: "API", revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+          orderBy: { createdAt: "desc" },
+          take: 20,
+        })
+      ).map((t) => toToken(t) as AgentToken),
 
     createAttachment: async (data) => toAttachment(await prisma.aiAttachment.create({ data })),
     getAttachment: async (id) => {
@@ -284,5 +292,13 @@ export function createPrismaStore(prisma: PrismaClient): AiStore {
         take: f.limit,
       });
     },
+    listAuditByAction: (ownerUserId, action, limit) => prisma.aiAuditLog.findMany({ where: { ownerUserId, action }, orderBy: { createdAt: "desc" }, take: limit }),
+
+    async logAccess(entry) {
+      await prisma.aiAccessLog.create({ data: entry });
+    },
+    hasAccessFromClient: async (agentId, clientKey) => (await prisma.aiAccessLog.findFirst({ where: { agentId, clientKey }, select: { id: true } })) !== null,
+    hasAnyAccess: async (agentId) => (await prisma.aiAccessLog.findFirst({ where: { agentId }, select: { id: true } })) !== null,
+    listAccess: (ownerUserId, limit) => prisma.aiAccessLog.findMany({ where: { ownerUserId }, orderBy: { createdAt: "desc" }, take: limit }),
   };
 }

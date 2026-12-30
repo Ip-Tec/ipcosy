@@ -109,6 +109,20 @@ export interface AuditEntry {
 
 export type NewAudit = Omit<AuditEntry, "id" | "createdAt">;
 
+/** One tool call: which key and app an agent used, from which IP. Shown to the owner only. */
+export interface AccessEntry {
+  id: string;
+  ownerUserId: string;
+  agentId: string;
+  tokenId: string | null;
+  action: string;
+  clientKey: string;
+  clientLabel: string;
+  ip: string | null;
+  newClient: boolean;
+  createdAt: Date;
+}
+
 /**
  * An invite that lets people (not agents) join one thread. Only the key's hash is stored.
  * Anyone holding the key can join that one thread until it expires or is revoked.
@@ -265,6 +279,8 @@ export interface AiStore {
   /** Messages in all threads of one workspace key since a time (for the per-workspace daily cap). */
   countMessagesInWorkspace(ownerUserId: string, since: Date): Promise<number>;
   countActiveApiTokens(agentId: string, now: Date): Promise<number>;
+  /** Live long-lived keys of one agent (hashes are never shown, only dates and labels). */
+  listActiveApiTokens(agentId: string, now: Date): Promise<AgentToken[]>;
 
   // Attachments
   createAttachment(data: Omit<Attachment, "id" | "createdAt"> & { createdAt?: Date }): Promise<Attachment>;
@@ -291,4 +307,13 @@ export interface AiStore {
   logAudit(entry: NewAudit): Promise<void>;
   countAudit(agentId: string, since: Date): Promise<number>;
   searchAudit(ownerUserId: string, filter: { agentIds?: string[]; targetIds?: string[]; action?: string; limit: number }): Promise<AuditEntry[]>;
+  listAuditByAction(ownerUserId: string, action: string, limit: number): Promise<AuditEntry[]>;
+
+  // Access log (which app used an agent's key). The table is optional: callers catch failures.
+  logAccess(entry: Omit<AccessEntry, "id" | "createdAt"> & { createdAt?: Date }): Promise<void>;
+  /** True if the agent has been used before from this app (any time). */
+  hasAccessFromClient(agentId: string, clientKey: string): Promise<boolean>;
+  /** True if the agent has any recorded use at all. */
+  hasAnyAccess(agentId: string): Promise<boolean>;
+  listAccess(ownerUserId: string, limit: number): Promise<AccessEntry[]>;
 }

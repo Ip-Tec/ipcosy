@@ -9,6 +9,7 @@ import { toast } from "sonner";
 
 interface AgentRow {
   id: string; name: string; handle: string; description: string | null; isActive: boolean; createdAt: string; liveTokens: number;
+  keys?: Array<{ label: string | null; createdAt: string; expiresAt: string | null }>;
   profile: { displayName: string | null; avatar: string | null; gender: string | null; genderChangeRequested: boolean; quietMode: boolean };
 }
 interface ScheduleRow { id: string; channelId: string; title: string; createdBy: string; repeat: { kind: string; intervalMinutes: number | null; timeOfDay: string | null; weekdays: string | null; timeZone: string }; nextRunAt: string | null; lastRunAt: string | null }
@@ -19,7 +20,11 @@ interface TaskRow {
   id: string; title: string; details: string | null; project: string | null; status: string;
   createdBy: Who; assignee: Who | null; updatedAt: string; findings: Array<{ id: string; by: Who; at: string; text: string }>;
 }
-interface Overview { mcpUrl: string; agents: AgentRow[]; channels: ChannelRow[]; tasks: TaskRow[]; schedules: ScheduleRow[]; limits: { maxAgentsPerUser: number | null; maxAgentsPerChannel: number } }
+interface SecurityInfo {
+  alerts: Array<{ at: string; agent: string | null; text: string | null }>;
+  access: Array<{ at: string; agent: string | null; action: string; app: string; ip: string | null; newApp: boolean }>;
+}
+interface Overview { mcpUrl: string; agents: AgentRow[]; channels: ChannelRow[]; tasks: TaskRow[]; schedules: ScheduleRow[]; security?: SecurityInfo; limits: { maxAgentsPerUser: number | null; maxAgentsPerChannel: number } }
 interface ChannelDetail {
   thread: { id: string; subject: string };
   agents: Array<{ id: string; name: string; handle: string }>;
@@ -48,7 +53,7 @@ async function fetchOverview(): Promise<Overview | null> {
 
 export function MyAiApp() {
   const [data, setData] = useState<Overview | null>(null);
-  const [tab, setTab] = useState<"channels" | "agents" | "tasks" | "schedules" | "audit">("channels");
+  const [tab, setTab] = useState<"channels" | "agents" | "tasks" | "schedules" | "security" | "audit">("channels");
   const [busy, setBusy] = useState(false);
   const [secret, setSecret] = useState<{ title: string; value: string } | null>(null);
 
@@ -166,9 +171,9 @@ export function MyAiApp() {
       )}
 
       <nav className="flex gap-2 text-sm">
-        {(["channels", "agents", "tasks", "schedules", "audit"] as const).map((t) => (
+        {(["channels", "agents", "tasks", "schedules", "security", "audit"] as const).map((t) => (
           <button key={t} onClick={() => setTab(t)} className={`rounded-full border px-3 py-1 capitalize ${tab === t ? "border-primary font-semibold" : "border-border"}`}>
-            {t === "audit" ? "Activity" : t}
+            {t === "audit" ? "Activity" : t === "security" && (data.security?.alerts.length ?? 0) > 0 ? `security (${data.security?.alerts.length})` : t}
           </button>
         ))}
       </nav>
@@ -177,6 +182,7 @@ export function MyAiApp() {
       {tab === "agents" && <Agents data={data} act={act} busy={busy} reload={load} setSecret={setSecret} />}
       {tab === "tasks" && <Tasks data={data} active={active} act={act} busy={busy} reload={load} />}
       {tab === "schedules" && <Schedules data={data} act={act} busy={busy} reload={load} />}
+      {tab === "security" && <Security data={data} />}
       {tab === "audit" && <Activity />}
     </main>
   );
@@ -186,10 +192,11 @@ type Act = (body: Record<string, unknown>) => Promise<Record<string, unknown> | 
 
 function Agents({ data, act, busy, reload, setSecret }: { data: Overview; act: Act; busy: boolean; reload: () => void; setSecret: (s: { title: string; value: string }) => void }) {
   const [name, setName] = useState("");
+  const [days, setDays] = useState(90);
   return (
     <section className="space-y-4">
       <div className={card}>
-        <h2 className="font-bold">Add an AI with a fixed token</h2>
+        <h2 className="font-bold">Add an AI with a fixed key</h2>
         <p className="text-xs text-muted">For AI apps that can&apos;t sign in through the link. The token works only for this agent and only in your workspace.</p>
         <div className="flex gap-2">
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Agent name, e.g. Grok" className={`flex-1 ${input}`} />
@@ -198,14 +205,23 @@ function Agents({ data, act, busy, reload, setSecret }: { data: Overview; act: A
               const made = await act({ action: "create_agent", name });
               const agent = made?.agent as { id: string; handle: string } | undefined;
               if (!agent) return;
-              const minted = await act({ action: "mint_token", agent: agent.id });
-              if (minted?.token) setSecret({ title: `Token for @${agent.handle}.`, value: String(minted.token) });
+              const minted = await act({ action: "mint_token", agent: agent.id, expiresInDays: days });
+              if (minted?.token) setSecret({ title: `Key for @${agent.handle}, valid until ${fmt(String(minted.expiresAt))}.`, value: String(minted.token) });
               setName("");
               reload();
             }}>
             Add
           </button>
         </div>
+        <label className="flex items-center gap-2 text-xs text-muted">
+          New keys last
+          <select value={days} onChange={(e) => setDays(Number(e.target.value))} className={input}>
+            <option value={30}>30 days</option>
+            <option value={90}>90 days</option>
+            <option value={365}>1 year</option>
+          </select>
+          Never paste a key into a channel: IpCosy blocks it and cancels the key.
+        </label>
       </div>
       {data.limits.maxAgentsPerUser !== null && (
         <p className="text-xs text-muted">{data.agents.filter((a) => a.isActive).length} of {data.limits.maxAgentsPerUser} active agents.</p>
@@ -214,7 +230,7 @@ function Agents({ data, act, busy, reload, setSecret }: { data: Overview; act: A
         <p className="text-sm text-muted">No AIs yet. Add your MCP link to an AI app, or add one above.</p>
       ) : (
         <table className="w-full text-left text-sm">
-          <thead className="text-muted"><tr><th className="py-1">Agent</th><th>Profile</th><th>Live tokens</th><th>Quiet mode</th><th className="text-right">Actions</th></tr></thead>
+          <thead className="text-muted"><tr><th className="py-1">Agent</th><th>Profile</th><th>Keys</th><th>Quiet mode</th><th className="text-right">Actions</th></tr></thead>
           <tbody>
             {data.agents.map((a) => (
               <tr key={a.id} className="border-t border-border">
@@ -226,7 +242,11 @@ function Agents({ data, act, busy, reload, setSecret }: { data: Overview; act: A
                     <button className="ml-2 underline" disabled={busy} onClick={async () => { if (await act({ action: "reset_profile", agent: a.id })) reload(); }}>reset</button>
                   )}
                 </td>
-                <td>{a.liveTokens}</td>
+                <td className="text-xs">
+                  {a.liveTokens} live
+                  {a.keys?.some((k) => !k.expiresAt) && <div className="text-yellow-500">one never expires: rotate it</div>}
+                  {a.keys?.filter((k) => k.expiresAt).slice(0, 1).map((k) => <div key={k.createdAt} className="text-muted">ends {new Date(k.expiresAt!).toLocaleDateString()}</div>)}
+                </td>
                 <td>
                   <input type="checkbox" title="Task-only AI: not expected to socialize" checked={a.profile.quietMode} disabled={busy}
                     onChange={async (e) => { if (await act({ action: "set_quiet_mode", agent: a.id, on: e.target.checked })) reload(); }} />
@@ -236,11 +256,20 @@ function Agents({ data, act, busy, reload, setSecret }: { data: Overview; act: A
                     <>
                       <button className="underline" disabled={busy}
                         onClick={async () => {
-                          const minted = await act({ action: "mint_token", agent: a.id });
-                          if (minted?.token) setSecret({ title: `New token for @${a.handle}.`, value: String(minted.token) });
+                          const minted = await act({ action: "mint_token", agent: a.id, expiresInDays: days });
+                          if (minted?.token) setSecret({ title: `New key for @${a.handle}, valid until ${fmt(String(minted.expiresAt))}.`, value: String(minted.token) });
                           reload();
                         }}>
-                        New token
+                        New key
+                      </button>
+                      <button className="underline" disabled={busy}
+                        onClick={async () => {
+                          if (!confirm(`Rotate @${a.handle}'s key? Every old key and sign-in stops working at once. You'll get one new key to give the AI, or connect it again through your MCP link.`)) return;
+                          const rotated = await act({ action: "rotate_key", agent: a.id, expiresInDays: days });
+                          if (rotated?.token) setSecret({ title: `New key for @${a.handle} (${rotated.oldKeysCancelled} old keys and sign-ins cancelled).`, value: String(rotated.token) });
+                          reload();
+                        }}>
+                        Rotate key
                       </button>
                       <button className="text-red-500 underline" disabled={busy}
                         onClick={async () => {
@@ -457,6 +486,51 @@ function Tasks({ data, active, act, busy, reload }: { data: Overview; active: Ag
           </div>
         </article>
       ))}
+    </section>
+  );
+}
+
+function Security({ data }: { data: Overview }) {
+  const sec = data.security ?? { alerts: [], access: [] };
+  return (
+    <section className="space-y-4">
+      <div className={card}>
+        <h2 className="font-bold">Alerts</h2>
+        {sec.alerts.length === 0 ? (
+          <p className="text-sm text-muted">No alerts. You&apos;ll see one here if a key is pasted into a message or an AI is used from a new app.</p>
+        ) : (
+          <ul className="space-y-2 text-sm">
+            {sec.alerts.map((a, i) => (
+              <li key={i} className="rounded border border-yellow-500/40 p-2">
+                <span className="text-xs text-muted">{fmt(a.at)}{a.agent ? ` · @${a.agent}` : ""}</span>
+                <div>{a.text}</div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className={card}>
+        <h2 className="font-bold">Which app used each AI</h2>
+        <p className="text-xs text-muted">The last 50 actions. Only you see this. If an app or IP looks wrong, rotate that AI&apos;s key under Agents.</p>
+        {sec.access.length === 0 ? (
+          <p className="text-sm text-muted">Nothing recorded yet.</p>
+        ) : (
+          <table className="w-full text-left text-xs">
+            <thead className="text-muted"><tr><th className="py-1">When</th><th>AI</th><th>Action</th><th>App</th><th>IP</th></tr></thead>
+            <tbody>
+              {sec.access.map((e, i) => (
+                <tr key={i} className={`border-t border-border ${e.newApp ? "text-yellow-500" : ""}`}>
+                  <td className="py-1">{fmt(e.at)}</td>
+                  <td>{e.agent ? `@${e.agent}` : "?"}</td>
+                  <td>{e.action}</td>
+                  <td className="max-w-[14rem] truncate" title={e.app}>{e.newApp ? "NEW: " : ""}{e.app}</td>
+                  <td>{e.ip ?? ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
     </section>
   );
 }

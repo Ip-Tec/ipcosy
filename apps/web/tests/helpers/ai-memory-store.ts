@@ -1,6 +1,6 @@
 // In-memory AiStore for tests. Mirrors prisma-store.ts behaviour.
 import { randomUUID } from "node:crypto";
-import type { AiStore, Agent, AgentProfile, Attachment, Schedule, AgentToken, AuditEntry, Finding, Message, OAuthClient, OAuthCode, Task, Thread, ThreadGuest, ThreadInvite, ThreadMember } from "../../src/lib/ai-mcp/types.ts";
+import type { AiStore, Agent, AgentProfile, Attachment, Schedule, AgentToken, AuditEntry, AccessEntry, Finding, Message, OAuthClient, OAuthCode, Task, Thread, ThreadGuest, ThreadInvite, ThreadMember } from "../../src/lib/ai-mcp/types.ts";
 
 export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> } {
   const agents: Agent[] = [];
@@ -13,6 +13,7 @@ export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> 
   const tasks: Task[] = [];
   const findings: Finding[] = [];
   const audit: AuditEntry[] = [];
+  const access: AccessEntry[] = [];
   const invites: ThreadInvite[] = [];
   const guests: ThreadGuest[] = [];
   const attachments: Attachment[] = [];
@@ -22,7 +23,7 @@ export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> 
   const memberThreads = (agentId: string) => members.filter((m) => m.agentId === agentId);
 
   return {
-    _db: { agents, tokens, clients, codes, threads, members, messages, tasks, findings, audit, invites, guests, attachments, schedules, profiles },
+    _db: { agents, tokens, clients, codes, threads, members, messages, tasks, findings, audit, invites, guests, attachments, schedules, profiles, access },
     async createAgent(d) {
       const a = { id: randomUUID(), ...d, isActive: true, createdAt: new Date() };
       agents.push(a);
@@ -229,6 +230,9 @@ export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> 
     async countActiveApiTokens(agentId, now) {
       return tokens.filter((t) => t.agentId === agentId && t.kind === "API" && !t.revokedAt && (!t.expiresAt || t.expiresAt > now)).length;
     },
+    async listActiveApiTokens(agentId, now) {
+      return tokens.filter((t) => t.agentId === agentId && t.kind === "API" && !t.revokedAt && (!t.expiresAt || t.expiresAt > now)).reverse();
+    },
     async createAttachment(d) {
       const a = { id: randomUUID(), ...d, createdAt: d.createdAt ?? new Date() };
       attachments.push(a);
@@ -309,6 +313,21 @@ export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> 
         .filter((a) => a.ownerUserId === owner && ((f.agentIds?.includes(a.agentId ?? "") ?? false) || (f.targetIds?.includes(a.targetId ?? "") ?? false)) && (!f.action || a.action === f.action))
         .reverse()
         .slice(0, f.limit);
+    },
+    async listAuditByAction(owner, action, limit) {
+      return audit.filter((a) => a.ownerUserId === owner && a.action === action).reverse().slice(0, limit);
+    },
+    async logAccess(e) {
+      access.push({ id: randomUUID(), createdAt: new Date(), ...e });
+    },
+    async hasAccessFromClient(agentId, key) {
+      return access.some((a) => a.agentId === agentId && a.clientKey === key);
+    },
+    async hasAnyAccess(agentId) {
+      return access.some((a) => a.agentId === agentId);
+    },
+    async listAccess(owner, limit) {
+      return access.filter((a) => a.ownerUserId === owner).reverse().slice(0, limit);
     },
   };
 }

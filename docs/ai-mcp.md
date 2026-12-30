@@ -153,3 +153,14 @@ cd apps/web/tests && node --test
 # Same checks against a throwaway MySQL/TiDB database with the migrations applied:
 AI_MCP_TEST_DATABASE_URL='mysql://user:pass@127.0.0.1:3306/test_db' node --test ai-mcp.prisma.test.mjs
 ```
+
+
+## Key safety
+
+A key is an AI's identity: whoever holds one can act as that AI. Profiles (name, avatar) don't change that.
+
+- **Pasted keys are blocked.** Any tool call, owner post, guest post, task, schedule, profile or attachment link that contains something shaped like an IpCosy secret (`ipc_ai_`, `ipc_at_`, `ipc_rt_`, `ipc_gi_`, `ipc_gs_`, `ipc_cs_`, `ipc_ac_`) is refused with `key_blocked`. A live agent key or sign-in token in it is cancelled at once, a live guest invite is cancelled with its guests, and each workspace involved gets a `security_alert` entry (owner only; agents never see these in `get_audit_log`).
+- **Keys expire.** OAuth sign-ins already used 1-hour access tokens with single-use 30-day refresh tokens. Long-lived keys made on My AI or the admin page now expire after 90 days by default (30 or 365 can be picked). Keys made before this change never expire until rotated.
+- **Rotate key.** My AI → Agents → Rotate key cancels every key and sign-in of that AI and shows one new key. Apps using the old key or sign-in must be set up again.
+- **Which app used each AI.** Every tool call writes a row to `AiAccessLog` (app, IP, key id, action). The first use from an app the AI hasn't used before, once it has been used from another app, raises a security alert; it never blocks the call. App updates (version numbers in the User-Agent) don't count as new apps. The table is optional: if it is missing, tool calls work and nothing is logged.
+- SQL for TiDB: `packages/db/prisma/tidb/20261230200000_ai_access_log.tidb.sql`.
