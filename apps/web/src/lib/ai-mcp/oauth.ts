@@ -168,13 +168,16 @@ export function redirectWith(redirectUri: string, params: Record<string, string 
 /** After the admin approves: picks or creates the agent and issues a one-time code. */
 export async function approveAuthorization(
   store: AiStore,
-  opts: { ownerUserId: string; params: AuthorizeParams; agentId?: string | null; newAgentName?: string | null; issuer: string; now: Date },
+  opts: { ownerUserId: string; params: AuthorizeParams; agentId?: string | null; newAgentName?: string | null; issuer: string; now: Date; maxAgents?: number | null },
 ) {
   let agent: Agent | null = null;
   if (opts.agentId) {
     agent = await store.getAgent(opts.agentId);
     if (!agent || agent.ownerUserId !== opts.ownerUserId || !agent.isActive) throw new OAuthError("invalid_request", "Pick one of your active agents.");
   } else {
+    if (opts.maxAgents && (await store.listAgents(opts.ownerUserId, { activeOnly: true })).length >= opts.maxAgents) {
+      throw new OAuthError("invalid_request", `You already have ${opts.maxAgents} active AI agents. Revoke one on the My AI page first.`);
+    }
     agent = await createAgentForOwner(store, opts.ownerUserId, opts.newAgentName ?? "", null);
   }
   const code = randomSecret("ipc_ac_");

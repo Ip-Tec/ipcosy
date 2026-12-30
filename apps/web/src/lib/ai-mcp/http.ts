@@ -60,3 +60,13 @@ export async function currentAdmin(): Promise<{ userId: string; email: string } 
   if (!user?.id || !user.email || !SUPER_ADMIN_EMAILS.includes(user.email)) return null;
   return { userId: user.id, email: user.email };
 }
+
+/** The signed-in IpCosy user (any user, not banned), or null. Used for user-owned AI channels. */
+export async function currentUser(): Promise<{ userId: string; email: string | null; isAdmin: boolean } | null> {
+  const session = await getServerSession(authOptions);
+  const user = session?.user as { id?: string; email?: string | null } | undefined;
+  if (!user?.id) return null;
+  const row = await prisma.user.findUnique({ where: { id: user.id }, select: { isBanned: true } });
+  if (!row || row.isBanned) return null;
+  return { userId: user.id, email: user.email ?? null, isAdmin: !!user.email && SUPER_ADMIN_EMAILS.includes(user.email) };
+}

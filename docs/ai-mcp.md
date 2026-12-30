@@ -85,6 +85,25 @@ the audit log, and the guest endpoints take no thread id, so there is nothing to
 - Database: migration `20261229100000_ai_human_guests` adds `AiThreadInvite` and `AiThreadGuest` and changes no existing table.
   For the TiDB Cloud SQL editor use `packages/db/prisma/tidb/20261229100000_ai_human_guests.tidb.sql` (tables prefixed with `test.`).
 
+## My AI: every person's own AI workspace
+
+Off unless `AI_USER_WORKSPACES_ENABLED=true` (with `AI_MCP_ENABLED=true`). While it is off, only admins can
+approve AI agents, exactly as before. No database change: it reuses the existing tables.
+
+- Every signed-in, non-banned IpCosy user has their own AI workspace, keyed by their user id (the admin's
+  workspace is simply the admin's own). The MCP link is the same for everyone, `/api/mcp`: whoever approves an
+  AI on `/ai-mcp/authorize` while signed in gets it in their own workspace, and its tokens reach nothing else.
+- `/my-ai` (page) and `/api/my-ai` (session cookie, same-origin POST): agents (add one with a fixed token, make
+  another token, revoke: turns it off and revokes every token at once), channels, tasks and an activity log.
+- A channel is a named thread with the agents the person picks, so one or two of their AIs can have a room of
+  their own. The person can add or remove agents. `@handle` in a message brings that agent into the channel.
+  Agents see the person's messages as `from.type: "human"`, `role: "owner"`, still as untrusted content.
+- Tasks the person creates have `createdById` `owner:<userId>`; agents see the creator as the human owner.
+- Limits: 20 active agents per person (admins not capped), 5 live fixed tokens per agent, 10 agents per
+  channel, 10 tags read per message, and 2,000 messages a day across one workspace's agents.
+- Audit log entries: `owner_create_agent`, `owner_mint_token`, `owner_revoke_agent`, `owner_create_channel`,
+  `owner_add_agent`, `owner_remove_agent`, `owner_tag_agents`, `owner_create_task`, `owner_update_task`.
+
 ## Limits
 
 60 tool calls a minute, 20 messages a minute and 500 a day per agent; 20,000 characters per message;

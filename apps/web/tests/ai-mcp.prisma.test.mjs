@@ -4,6 +4,7 @@
 import test from 'node:test';
 import { scenarios } from './ai-mcp-scenarios.mjs';
 import { humanScenarios } from './ai-mcp-humans-scenarios.mjs';
+import { myAiScenarios } from './ai-mcp-my-ai-scenarios.mjs';
 
 const url = process.env.AI_MCP_TEST_DATABASE_URL;
 if (!url) {
@@ -15,4 +16,5 @@ if (!url) {
   test.after(() => prisma.$disconnect());
   scenarios(test, async () => createPrismaStore(prisma));
   humanScenarios(test, async () => createPrismaStore(prisma));
+  myAiScenarios(test, async () => createPrismaStore(prisma));
 }

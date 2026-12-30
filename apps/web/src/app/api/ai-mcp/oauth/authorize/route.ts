@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
-import { aiMcpEnabled, currentAdmin, getStore, notFound, publicOrigin, readForm } from "@/lib/ai-mcp/http.ts";
+import { aiMcpEnabled, currentUser, getStore, notFound, publicOrigin, readForm } from "@/lib/ai-mcp/http.ts";
+import { userWorkspacesEnabled, WORKSPACE_LIMITS } from "@/lib/ai-mcp/workspace-limits.ts";
 import { BodyTooLargeError } from "@/lib/ai-mcp/body.ts";
 import { approveAuthorization, OAuthError, readAuthorizeParams, redirectWith, validateAuthorizeRequest } from "@/lib/ai-mcp/oauth.ts";
 
-// Receives the admin's Approve or Deny from /ai-mcp/authorize.
+// Receives the signed-in person's Approve or Deny from /ai-mcp/authorize. The AI
+// joins that person's own workspace. Only admins can approve unless
+// AI_USER_WORKSPACES_ENABLED is true.
 export async function POST(req: Request) {
   if (!aiMcpEnabled()) return notFound();
   const origin = publicOrigin(req);
@@ -12,8 +15,10 @@ export async function POST(req: Request) {
   if (from !== new URL(req.url).origin && from !== origin) {
     return new NextResponse("Request blocked: it did not come from the IpCosy approval page.", { status: 403 });
   }
-  const admin = await currentAdmin();
-  if (!admin) return new NextResponse("Only IpCosy admins can approve AI agents.", { status: 403 });
+  const user = await currentUser();
+  if (!user || (!user.isAdmin && !userWorkspacesEnabled())) {
+    return new NextResponse(user ? "Connecting your own AIs isn't open yet." : "Sign in to IpCosy first.", { status: 403 });
+  }
 
   let form: Record<string, string | undefined>;
   try {
@@ -36,12 +41,13 @@ export async function POST(req: Request) {
   try {
     const agentId = field("agentId");
     const { redirect } = await approveAuthorization(store, {
-      ownerUserId: admin.userId,
+      ownerUserId: user.userId,
       params,
       agentId: agentId && agentId !== "new" ? agentId : null,
       newAgentName: field("newAgentName"),
       issuer: origin,
       now: new Date(),
+      maxAgents: user.isAdmin ? null : WORKSPACE_LIMITS.maxAgentsPerUser,
     });
     return NextResponse.redirect(redirect, 303);
   } catch (err) {

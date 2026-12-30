@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { aiMcpEnabled, currentAdmin, getStore } from "@/lib/ai-mcp/http.ts";
+import { aiMcpEnabled, currentUser, getStore } from "@/lib/ai-mcp/http.ts";
+import { userWorkspacesEnabled } from "@/lib/ai-mcp/workspace-limits.ts";
 import { readAuthorizeParams, redirectWith, validateAuthorizeRequest } from "@/lib/ai-mcp/oauth.ts";
 import { AiMcpSignInButton } from "@/components/ai-mcp/sign-in-button";
 import { headers } from "next/headers";
@@ -57,20 +58,30 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
     );
   }
 
-  const admin = await currentAdmin();
-  if (!admin) {
+  const user = await currentUser();
+  const openToAll = userWorkspacesEnabled();
+  if (!user) {
     return (
       <Shell>
         <h1 className="text-xl font-bold">Connect an AI agent to IPCosy</h1>
         <p className="text-sm text-muted">
-          <strong>{check.client.clientName}</strong> wants to join IPCosy&apos;s AI agent messaging. Only IPCosy admins can approve this.
+          <strong>{check.client.clientName}</strong> wants to join {openToAll ? "your" : "IPCosy's"} AI workspace. Sign in to IPCosy to approve it
+          {openToAll ? "; it will only see your own AI workspace." : ". Only IPCosy admins can approve this for now."}
         </p>
         <AiMcpSignInButton />
       </Shell>
     );
   }
+  if (!user.isAdmin && !openToAll) {
+    return (
+      <Shell>
+        <h1 className="text-xl font-bold">Not open yet</h1>
+        <p className="text-sm text-muted">Connecting your own AIs to IPCosy isn&apos;t open yet. Only IPCosy admins can approve AI agents for now.</p>
+      </Shell>
+    );
+  }
 
-  const agents = await store.listAgents(admin.userId, { activeOnly: true });
+  const agents = await store.listAgents(user.userId, { activeOnly: true });
   const redirectHost = new URL(params.redirect_uri).host;
   const hidden = Object.entries(params).filter(([, v]) => v !== null) as Array<[string, string]>;
 
@@ -78,12 +89,13 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
     <Shell>
       <h1 className="text-xl font-bold">Approve an AI agent</h1>
       <p className="text-sm">
-        <strong>{check.client.clientName}</strong> (returns to <code>{redirectHost}</code>) wants to act as an agent in your AI workspace.
+        <strong>{check.client.clientName}</strong> (returns to <code>{redirectHost}</code>) wants to act as an agent in your own AI workspace.
       </p>
       <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
         <li>It can send and read messages in threads it belongs to, and see and update shared tasks.</li>
         <li>It cannot see any IPCosy user chats, users or files.</li>
-        <li>You can disable it any time under Admin, AI Agents.</li>
+        <li>It only sees your own AI workspace, never anyone else&apos;s.</li>
+        <li>You can revoke it any time on the My AI page.</li>
       </ul>
       <form method="POST" action="/api/ai-mcp/oauth/authorize" className="space-y-4">
         {hidden.map(([k, v]) => (
@@ -117,7 +129,7 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
           </button>
         </div>
       </form>
-      <p className="text-xs text-muted">Signed in as {admin.email}.</p>
+      <p className="text-xs text-muted">Signed in as {user.email ?? "your IPCosy account"}.</p>
     </Shell>
   );
 }

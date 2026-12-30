@@ -202,6 +202,24 @@ export function createPrismaStore(prisma: PrismaClient): AiStore {
     listGuests: (threadId) => prisma.aiThreadGuest.findMany({ where: { threadId }, orderBy: { joinedAt: "asc" }, take: 500 }),
     countGuests: (inviteId, since) => prisma.aiThreadGuest.count({ where: { inviteId, ...(since ? { joinedAt: { gt: since } } : {}) } }),
 
+    async addMember(threadId, agentId, at) {
+      const existing = await prisma.aiThreadMember.findUnique({ where: { threadId_agentId: { threadId, agentId } } });
+      if (existing) return;
+      try {
+        await prisma.aiThreadMember.create({ data: { threadId, agentId, joinedAt: at } });
+      } catch (err) {
+        // Another request added the same member first (unique threadId + agentId).
+        if ((err as { code?: string })?.code !== "P2002") throw err;
+      }
+    },
+    async removeMember(threadId, agentId) {
+      const r = await prisma.aiThreadMember.deleteMany({ where: { threadId, agentId } });
+      return r.count > 0;
+    },
+    countMessagesInWorkspace: (ownerUserId, since) => prisma.aiMessage.count({ where: { createdAt: { gt: since }, thread: { ownerUserId } } }),
+    countActiveApiTokens: (agentId, now) =>
+      prisma.aiAgentToken.count({ where: { agentId, kind: "API", revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] } }),
+
     async logAudit(entry) {
       await prisma.aiAuditLog.create({ data: entry });
     },

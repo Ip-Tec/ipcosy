@@ -1,0 +1,77 @@
+import { aiMcpEnabled, currentUser, getStore, publicOrigin } from "@/lib/ai-mcp/http.ts";
+import { MAX_OWNER_BODY_BYTES } from "@/lib/ai-mcp/humans.ts";
+import { humanError, humanJson, readJsonBody } from "@/lib/ai-mcp/human-http.ts";
+import { createMyAiService } from "@/lib/ai-mcp/my-ai.ts";
+import { userWorkspacesEnabled } from "@/lib/ai-mcp/workspace-limits.ts";
+
+// The signed-in person's own AI workspace (the My AI page): agents, channels,
+// tasks, tokens and the audit log. Session cookie required; POST also needs a
+// same-origin request. Off unless AI_MCP_ENABLED and AI_USER_WORKSPACES_ENABLED
+// are both true (admins can still use it while only AI_MCP_ENABLED is on).
+
+export const dynamic = "force-dynamic";
+
+async function signedIn() {
+  if (!aiMcpEnabled()) return { error: humanJson({ enabled: false }, 404) } as const;
+  const user = await currentUser();
+  if (!user) return { error: humanJson({ error: { code: "unauthorized", message: "Sign in to IpCosy first." } }, 401) } as const;
+  if (!user.isAdmin && !userWorkspacesEnabled()) return { error: humanJson({ enabled: false, error: { code: "disabled", message: "My AI isn't open yet." } }, 404) } as const;
+  return { user: { userId: user.userId, isAdmin: user.isAdmin } } as const;
+}
+
+export async function GET(req: Request) {
+  const s = await signedIn();
+  if ("error" in s) return s.error;
+  try {
+    const url = new URL(req.url);
+    const svc = createMyAiService(getStore());
+    const channelId = url.searchParams.get("channelId");
+    if (channelId) return humanJson(await svc.readChannel(s.user, channelId, { before: url.searchParams.get("before") ?? undefined }));
+    if (url.searchParams.get("view") === "audit") return humanJson(await svc.auditLog(s.user));
+    return humanJson({ enabled: true, ...(await svc.overview(s.user, publicOrigin(req))) });
+  } catch (err) {
+    return humanError(err);
+  }
+}
+
+export async function POST(req: Request) {
+  if (req.headers.get("origin") !== new URL(req.url).origin) return humanJson({ error: { code: "bad_origin", message: "Bad origin" } }, 403);
+  const s = await signedIn();
+  if ("error" in s) return s.error;
+  try {
+    const body = await readJsonBody(req, MAX_OWNER_BODY_BYTES);
+    const svc = createMyAiService(getStore());
+    const u = s.user;
+    switch (body.action) {
+      case "create_agent":
+        return humanJson(await svc.createAgent(u, { name: body.name, description: body.description }));
+      case "mint_token":
+        return humanJson(await svc.mintToken(u, body.agent, body.label));
+      case "revoke_agent":
+        return humanJson(await svc.revokeAgent(u, body.agent));
+      case "create_channel":
+        return humanJson(await svc.createChannel(u, { name: body.name, body: body.body, agents: body.agents }));
+      case "add_agent":
+        return humanJson(await svc.addAgentToChannel(u, body.channelId, body.agent));
+      case "remove_agent":
+        return humanJson(await svc.removeAgentFromChannel(u, body.channelId, body.agent));
+      case "post":
+        return humanJson(await svc.post(u, body.channelId, body.body));
+      case "create_task":
+        return humanJson(await svc.createTask(u, { title: body.title, details: body.details, project: body.project, assignee: body.assignee }));
+      case "update_task":
+        return humanJson(await svc.updateTask(u, { taskId: body.taskId, status: body.status, assignee: body.assignee, finding: body.finding }));
+      case "create_invite": {
+        const made = await svc.createInvite(u, body.channelId, { label: typeof body.label === "string" ? body.label : null, expiresInHours: Number(body.expiresInHours) });
+        // The key sits after "#" so it is never sent to the server in a page request or a Referer header.
+        return humanJson({ ...made, link: `${publicOrigin(req)}/ai-chat#k=${made.key}` });
+      }
+      case "revoke_invite":
+        return humanJson(await svc.revokeInvite(u, body.inviteId));
+      default:
+        return humanJson({ error: { code: "invalid_action", message: "Unknown action" } }, 400);
+    }
+  } catch (err) {
+    return humanError(err);
+  }
+}

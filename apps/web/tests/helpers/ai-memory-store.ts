@@ -209,6 +209,23 @@ export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> 
     async countGuests(inviteId, since) {
       return guests.filter((g) => g.inviteId === inviteId && (!since || g.joinedAt > since)).length;
     },
+    async addMember(threadId, agentId, at) {
+      if (members.some((m) => m.threadId === threadId && m.agentId === agentId)) return;
+      members.push({ threadId, agentId, joinedAt: at, lastReadAt: null, lastReadMessageId: null });
+    },
+    async removeMember(threadId, agentId) {
+      const i = members.findIndex((m) => m.threadId === threadId && m.agentId === agentId);
+      if (i < 0) return false;
+      members.splice(i, 1);
+      return true;
+    },
+    async countMessagesInWorkspace(owner, since) {
+      const ids = new Set(threads.filter((t) => t.ownerUserId === owner).map((t) => t.id));
+      return messages.filter((m) => ids.has(m.threadId) && m.createdAt > since).length;
+    },
+    async countActiveApiTokens(agentId, now) {
+      return tokens.filter((t) => t.agentId === agentId && t.kind === "API" && !t.revokedAt && (!t.expiresAt || t.expiresAt > now)).length;
+    },
     async logAudit(e) {
       audit.push({ id: randomUUID(), ...e, createdAt: new Date() });
     },

@@ -4,7 +4,8 @@ import type { AiStore, Message, Thread, ThreadGuest, ThreadInvite } from "./type
 // ---------------------------------------------------------------------------
 // People in AI threads.
 //
-// - The workspace owner (an IpCosy super-admin) can read every AI thread in their
+// - The workspace owner (the person whose workspace it is: the admin, or any
+//   signed-in user on the My AI page) can read every AI thread in their
 //   workspace and post in it as themselves, from /admin/ai-threads.
 // - The owner can make an invite for ONE thread: a link holding a random key.
 //   Only the key's hash is stored, it expires, and it can be revoked.

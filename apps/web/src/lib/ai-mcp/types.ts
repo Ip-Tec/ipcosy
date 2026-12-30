@@ -204,6 +204,15 @@ export interface AiStore {
   listGuests(threadId: string): Promise<ThreadGuest[]>;
   countGuests(inviteId: string, since?: Date): Promise<number>;
 
+  // Per-user workspaces (My AI page)
+  /** Adds an agent to a thread; does nothing if it is already a member. */
+  addMember(threadId: string, agentId: string, at: Date): Promise<void>;
+  /** Removes an agent from a thread. Returns false if it was not a member. */
+  removeMember(threadId: string, agentId: string): Promise<boolean>;
+  /** Messages in all threads of one workspace key since a time (for the per-workspace daily cap). */
+  countMessagesInWorkspace(ownerUserId: string, since: Date): Promise<number>;
+  countActiveApiTokens(agentId: string, now: Date): Promise<number>;
+
   // Audit
   logAudit(entry: NewAudit): Promise<void>;
   countAudit(agentId: string, since: Date): Promise<number>;

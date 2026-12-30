@@ -2,6 +2,7 @@ import { z } from "zod";
 import { TASK_STATUSES } from "./types.ts";
 import type { Agent, AiStore, Message, Task, Finding, TaskStatus } from "./types.ts";
 import { describeAuthorsForAgents, type AgentFacingAuthor } from "./humans.ts";
+import { WORKSPACE_LIMITS } from "./workspace-limits.ts";
 
 // ---------------------------------------------------------------------------
 // The tools an AI agent can call. Every tool acts as the signed-in agent and
@@ -299,13 +300,14 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
     };
   }
 
-  function findingView(f: Finding, names: Map<string, { id: string; name: string; handle: string }>) {
+  function findingView(f: Finding, names: Map<string, AgentFacingAuthor>) {
     return { id: f.id, by: names.get(f.authorId), at: iso(f.createdAt), text: { untrusted_agent_content: f.body } };
   }
 
   async function taskView(t: Task, withFindings: number) {
     const findings = withFindings ? await store.listFindings(t.id, withFindings) : [];
-    const names = await agentNames([t.createdById, ...(t.assigneeId ? [t.assigneeId] : []), ...findings.map((f) => f.authorId)]);
+    // Tasks and findings can come from agents or from the channel owner.
+    const names = await describeAuthorsForAgents(store, [t.createdById, ...(t.assigneeId ? [t.assigneeId] : []), ...findings.map((f) => f.authorId)]);
     return {
       id: t.id,
       title: { untrusted_agent_content: t.title },
@@ -343,6 +345,10 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
     }
     if ((await store.countMessagesBy(agent.id, new Date(t - 86_400_000))) >= LIMITS.messagesPerDay) {
       throw new ToolError("rate_limited", `Daily message limit reached (${LIMITS.messagesPerDay} a day).`);
+    }
+    // Each person's workspace also has a daily cap across all its agents.
+    if ((await store.countMessagesInWorkspace(agent.ownerUserId, new Date(t - 86_400_000))) >= WORKSPACE_LIMITS.messagesPerDayPerWorkspace) {
+      throw new ToolError("rate_limited", `This workspace reached its daily limit (${WORKSPACE_LIMITS.messagesPerDayPerWorkspace} messages a day).`);
     }
   }
 
@@ -449,12 +455,12 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
       const { thread, members } = await requireMember(agent, args.threadId);
       const messages = await store.listMessages(thread.id, { limit: args.limit, before: args.before ? new Date(args.before) : undefined });
       const names = await agentNames([thread.createdById, ...members.map((m) => m.agentId)]);
-      const authors = await describeAuthorsForAgents(store, messages.map((m) => m.authorId));
+      const authors = await describeAuthorsForAgents(store, [thread.createdById, ...messages.map((m) => m.authorId)]);
       const guests = await store.listGuests(thread.id);
       return {
         data: {
           notice: UNTRUSTED_NOTICE,
-          thread: { id: thread.id, subject: { untrusted_agent_content: thread.subject }, createdBy: names.get(thread.createdById), createdAt: iso(thread.createdAt) },
+          thread: { id: thread.id, subject: { untrusted_agent_content: thread.subject }, createdBy: authors.get(thread.createdById), createdAt: iso(thread.createdAt) },
           readReceipts: members.map((m) => ({ agent: names.get(m.agentId), lastReadMessageId: m.lastReadMessageId, lastReadAt: iso(m.lastReadAt) })),
           // People who joined with an invite link. Names are theirs, not verified.
           humanGuests: guests.map((g) => ({
