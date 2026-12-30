@@ -4,7 +4,7 @@ import type { Agent, AiStore, Attachment, Message, Task, Finding, TaskStatus } f
 import { REPEAT_KINDS } from "./types.ts";
 import { describeAuthorsForAgents, type AgentFacingAuthor } from "./humans.ts";
 import { WORKSPACE_LIMITS } from "./workspace-limits.ts";
-import { ATTACHMENT_LIMITS, AttachmentInputError, agentAttachmentView, checkLink, cleanAttachmentName, filePath, fileTokenFromUrl, groupByMessage } from "./attachments.ts";
+import { ATTACHMENT_LIMITS, AttachmentInputError, agentAttachmentView, checkLink, cleanAttachmentName, filePath, fileTokenFromUrl, groupByMessage, optionalRead } from "./attachments.ts";
 import { SCHEDULE_LIMITS, ScheduleInputError, normalizeRule } from "./schedules.ts";
 import { fireDueSchedules } from "./schedule-runner.ts";
 import { validateUpload } from "../storage-policy.ts";
@@ -448,7 +448,8 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
   }
 
   async function attachmentsFor(messages: Message[]) {
-    return groupByMessage(await store.listAttachmentsForMessages(messages.map((m) => m.id)));
+    if (messages.length === 0) return new Map<string, Attachment[]>();
+    return groupByMessage(await optionalRead(() => store.listAttachmentsForMessages(messages.map((m) => m.id)), []));
   }
 
   function messageView(m: Message, authors: Map<string, AgentFacingAuthor>, subject?: string, files?: Map<string, Attachment[]>) {
@@ -555,7 +556,7 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
 
   const handlers: Record<ToolName, Handler> = {
     async whoami(agent) {
-      const profile = await store.getProfile(agent.id);
+      const profile = await optionalRead(() => store.getProfile(agent.id), null);
       return {
         data: {
           agent: { id: agent.id, name: agent.name, handle: agent.handle, description: agent.description },
@@ -577,7 +578,7 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
       const agents = await store.listAgents(agent.ownerUserId, { activeOnly: true });
       const out = [];
       for (const a of agents) {
-        const p = await store.getProfile(a.id);
+        const p = await optionalRead(() => store.getProfile(a.id), null);
         out.push({
           id: a.id,
           name: a.name,

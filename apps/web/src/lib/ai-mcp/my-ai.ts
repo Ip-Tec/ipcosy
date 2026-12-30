@@ -3,7 +3,7 @@ import { createAgentForOwner, mintAgentToken, OAuthError } from "./oauth.ts";
 import { TASK_STATUSES } from "./types.ts";
 import type { Agent, AiStore, Task, TaskStatus, Thread } from "./types.ts";
 import { WORKSPACE_LIMITS, parseMentions } from "./workspace-limits.ts";
-import { ATTACHMENT_LIMITS, AttachmentInputError, checkLink, cleanAttachmentName } from "./attachments.ts";
+import { ATTACHMENT_LIMITS, AttachmentInputError, checkLink, cleanAttachmentName, optionalRead } from "./attachments.ts";
 import { SCHEDULE_LIMITS, ScheduleInputError, normalizeRule, type RepeatRule } from "./schedules.ts";
 import { fireDueSchedules } from "./schedule-runner.ts";
 
@@ -123,7 +123,7 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
     await fireDueSchedules(store, userId, at).catch(() => {});
     const agents = [];
     for (const a of await store.listAgents(userId)) {
-      const p = await store.getProfile(a.id);
+      const p = await optionalRead(() => store.getProfile(a.id), null);
       agents.push({
         id: a.id,
         name: a.name,
@@ -138,7 +138,7 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
       });
     }
     const names = new Map((await store.listAgents(userId)).map((a) => [a.id, a.handle]));
-    const schedules = (await store.listSchedules(userId, { activeOnly: true })).map((sc) => ({
+    const schedules = (await optionalRead(() => store.listSchedules(userId, { activeOnly: true }), [])).map((sc) => ({
       id: sc.id,
       channelId: sc.threadId,
       title: sc.title,

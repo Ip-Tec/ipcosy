@@ -57,6 +57,20 @@ export function peopleAttachmentView(a: Attachment) {
   return { id: a.id, kind: a.kind, name: a.name, url: a.kind === "LINK" ? a.url : a.fileToken ? filePath(a.fileToken) : null, mimeType: a.mimeType, sizeBytes: a.sizeBytes };
 }
 
+/**
+ * Runs a read on one of the newer tables (attachments, schedules, profiles) and
+ * falls back if it fails, for example before their SQL has been run, so older
+ * features keep working.
+ */
+export async function optionalRead<T>(read: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await read();
+  } catch (err) {
+    console.warn("[ai-mcp] optional read failed", err instanceof Error ? err.message : err);
+    return fallback;
+  }
+}
+
 export function groupByMessage(list: Attachment[]) {
   const map = new Map<string, Attachment[]>();
   for (const a of list) {

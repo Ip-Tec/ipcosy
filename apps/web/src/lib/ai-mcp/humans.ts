@@ -1,6 +1,6 @@
 import { randomSecret, sha256 } from "./crypto.ts";
 import type { AiStore, Message, Thread, ThreadGuest, ThreadInvite } from "./types.ts";
-import { groupByMessage, peopleAttachmentView } from "./attachments.ts";
+import { groupByMessage, optionalRead, peopleAttachmentView } from "./attachments.ts";
 
 // ---------------------------------------------------------------------------
 // People in AI threads.
@@ -138,7 +138,7 @@ export interface HumanFacingMessage {
 
 async function messagesForPeople(store: AiStore, messages: Message[], youId: string): Promise<HumanFacingMessage[]> {
   const authors = await describeAuthorsForAgents(store, messages.map((m) => m.authorId));
-  const files = groupByMessage(await store.listAttachmentsForMessages(messages.map((m) => m.id)));
+  const files = groupByMessage(messages.length ? await optionalRead(() => store.listAttachmentsForMessages(messages.map((m) => m.id)), []) : []);
   return messages.map((m) => {
     const a = authors.get(m.authorId)!;
     const author =

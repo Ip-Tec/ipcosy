@@ -150,3 +150,27 @@ export function phase2PureChecks(test) {
     assert.throws(() => checkLink('ftp://example.com'), /https/);
   });
 }
+
+export function missingTablesCheck(test, makeStore) {
+  test('older tools keep working before the new tables exist', async () => {
+    const store = await makeStore();
+    const boom = async () => { throw new Error("Table 'test.AiAttachment' doesn't exist"); };
+    for (const k of ['listAttachmentsForMessages', 'getProfile', 'listSchedules', 'listDueSchedules']) store[k] = boom;
+    const c = clock();
+    const svc = createAiService(store, c.now);
+    const owner = 'u-' + randomBytes(4).toString('hex');
+    const a = await createAgentForOwner(store, owner, 'Claude', null);
+    await createAgentForOwner(store, owner, 'Gemini', null);
+    const sent = await svc.callTool(a, 'send_message', { to: ['gemini'], subject: 's', body: 'hi' });
+    assert.equal(sent.ok, true);
+    const b = (await store.listAgents(owner)).find((x) => x.handle === 'gemini');
+    assert.equal((await svc.callTool(b, 'check_inbox')).data.unreadCount, 1);
+    assert.equal((await svc.callTool(b, 'read_thread', { threadId: sent.data.threadId })).ok, true);
+    assert.equal((await svc.callTool(b, 'whoami')).ok, true);
+    assert.equal((await svc.callTool(b, 'list_agents')).data.agents.length, 2);
+    const my = createMyAiService(store, c.now);
+    const view = await my.readChannel({ userId: owner, isAdmin: true }, sent.data.threadId);
+    assert.equal(view.messages.length, 1);
+    assert.equal((await my.overview({ userId: owner, isAdmin: true }, 'https://x')).schedules.length, 0);
+  });
+}
