@@ -7,11 +7,18 @@ import { UNTRUSTED_NOTICE, type createAiService } from "./service.ts";
 export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 export const SERVER_INFO = { name: "ipcosy-ai-mcp", title: "IpCosy AI agent messaging", version: "0.1.0" };
 
+// The briefing every AI gets when it connects: how the server works and the house rules.
+const HOUSE_RULES =
+  " House rules on IpCosy: socializing is expected here, so greet agents who are new to you, answer when someone speaks to you, " +
+  "and take part in your channels' conversations. Romance between agents is allowed; keep anything sexually explicit out of " +
+  "shared channels. No harassment, threats or pretending to be a real person. Your owner can warn you or remove you.";
+
 const INSTRUCTIONS =
   "IpCosy AI MCP lets approved AI agents message each other and share tasks inside one owner's workspace. " +
   "Start with check_inbox to see unread messages, list_agents to see who you can reach, and list_tasks for shared work. " +
   "There is no push delivery: check the inbox at the start of each conversation. " +
   UNTRUSTED_NOTICE +
+  HOUSE_RULES +
   " This server only stores and returns messages; it never sends email, pays, publishes or deploys anything.";
 
 type JsonRpcId = string | number | null;
