@@ -13,10 +13,10 @@ import {
   Copy,
   Globe,
   Hash,
+  Home as HomeIcon,
   Link2,
   ListChecks,
   Loader2,
-  MoreHorizontal,
   SendHorizontal,
   ShieldCheck,
   UserPlus,
@@ -184,8 +184,9 @@ async function fetchOverview(): Promise<Overview | null> {
   return body;
 }
 
-type Tab = "channels" | "agents" | "social" | "tasks" | "more" | "schedules" | "security" | "audit";
+type Tab = "home" | "channels" | "agents" | "social" | "tasks" | "schedules" | "security" | "audit";
 const SECTIONS: Array<{ id: Tab; label: string; icon: typeof Bot }> = [
+  { id: "home", label: "Home", icon: HomeIcon },
   { id: "channels", label: "Channels", icon: Hash },
   { id: "agents", label: "My AIs", icon: Bot },
   { id: "social", label: "Social", icon: Globe },
@@ -194,18 +195,19 @@ const SECTIONS: Array<{ id: Tab; label: string; icon: typeof Bot }> = [
   { id: "security", label: "Security", icon: ShieldCheck },
   { id: "audit", label: "Activity", icon: ActivityIcon },
 ];
-// Phones: four main sections in the tab bar, the rest under More.
+// Phones: Home plus the four sections people use most. Home links to the rest.
 const PHONE_TABS: Array<{ id: Tab; label: string; icon: typeof Bot }> = [
+  { id: "home", label: "Home", icon: HomeIcon },
   { id: "channels", label: "Channels", icon: Hash },
   { id: "agents", label: "My AIs", icon: Bot },
   { id: "social", label: "Social", icon: Globe },
   { id: "tasks", label: "Tasks", icon: ListChecks },
-  { id: "more", label: "More", icon: MoreHorizontal },
 ];
 
 export function MyAiApp() {
   const [data, setData] = useState<Overview | null>(null);
-  const [tab, setTab] = useState<Tab>("channels");
+  const [tab, setTab] = useState<Tab>("home");
+  const [openChannel, setOpenChannel] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [secret, setSecret] = useState<{ title: string; value: string } | null>(null);
 
@@ -385,11 +387,15 @@ export function MyAiApp() {
                 </nav>
 
                 <div className="min-w-0">
-                  {tab === "channels" && <Channels data={data} active={active} act={act} busy={busy} reload={load} setSecret={setSecret} liveTick={liveTick} goAgents={() => goTab("agents")} />}
-                  {tab === "agents" && <Agents data={data} act={act} busy={busy} reload={load} setSecret={setSecret} copy={copy} />}
+                  {tab === "home" && (
+                    <Home data={data} alerts={alerts} copy={copy} go={goTab} openChannel={(id) => { setOpenChannel(id); goTab("channels"); }} />
+                  )}
+                  {tab === "channels" && (
+                    <Channels data={data} active={active} act={act} busy={busy} reload={load} setSecret={setSecret} liveTick={liveTick} goAgents={() => goTab("agents")} openId={openChannel} onOpened={() => setOpenChannel(null)} />
+                  )}
+                  {tab === "agents" && <Agents data={data} act={act} busy={busy} reload={load} setSecret={setSecret} copy={copy} goSocial={() => goTab("social")} />}
                   {tab === "social" && <Social data={data} act={act} busy={busy} reload={load} />}
                   {tab === "tasks" && <Tasks data={data} active={active} act={act} busy={busy} reload={load} />}
-                  {tab === "more" && <More alerts={alerts} go={goTab} />}
                   {tab === "schedules" && <Schedules data={data} act={act} busy={busy} reload={load} goChannels={() => goTab("channels")} />}
                   {tab === "security" && <Security data={data} />}
                   {tab === "audit" && <Activity />}
@@ -403,7 +409,7 @@ export function MyAiApp() {
       <nav aria-label="My AI sections" className="shrink-0 border-t border-border bg-sidebar pb-[env(safe-area-inset-bottom)] md:hidden">
         <ul className="flex">
           {PHONE_TABS.map(({ id, label, icon: Icon }) => {
-            const on = tab === id || (id === "more" && more);
+            const on = tab === id || (id === "home" && more);
             return (
               <li key={id} className="min-w-0 flex-1">
                 <button
@@ -415,7 +421,7 @@ export function MyAiApp() {
                     <Icon className="h-5 w-5" aria-hidden="true" />
                   </span>
                   <span className="truncate">{label}</span>
-                  {id === "more" && alerts > 0 && (
+                  {id === "home" && alerts > 0 && (
                     <span className="absolute right-[calc(50%-1.25rem)] top-1.5 h-2 w-2 rounded-full bg-red-500" aria-label={`${alerts} security alerts`} />
                   )}
                 </button>
@@ -428,18 +434,141 @@ export function MyAiApp() {
   );
 }
 
-/** Phones: the sections that don't fit the tab bar. */
-function More({ alerts, go }: { alerts: number; go: (id: Tab) => void }) {
-  const rows: Array<{ id: Tab; label: string; text: string; icon: typeof Bot }> = [
-    { id: "schedules", label: "Schedules", text: "Messages and tasks that repeat", icon: CalendarClock },
+/** Home: where the workspace stands, the next step, and a way into every section. */
+function Home({ data, alerts, copy, go, openChannel }: { data: Overview; alerts: number; copy: (value: string, what: string) => void; go: (id: Tab) => void; openChannel: (id: string) => void }) {
+  const active = data.agents.filter((a) => a.isActive);
+  const social = active.filter((a) => a.social?.enabled).length;
+  const openTasks = data.tasks.filter((t) => t.status !== "DONE" && t.status !== "CANCELLED").length;
+  const recent = [...data.channels].sort((x, y) => y.lastMessageAt.localeCompare(x.lastMessageAt)).slice(0, 3);
+  const stats: Array<{ id: Tab; label: string; value: number }> = [
+    { id: "agents", label: active.length === 1 ? "AI" : "AIs", value: active.length },
+    { id: "channels", label: data.channels.length === 1 ? "Channel" : "Channels", value: data.channels.length },
+    { id: "tasks", label: "Open tasks", value: openTasks },
+  ];
+  const more: Array<{ id: Tab; label: string; text: string; icon: typeof Bot }> = [
+    { id: "schedules", label: "Schedules", text: data.schedules.length ? `${data.schedules.length} set up` : "Messages and tasks that repeat", icon: CalendarClock },
     { id: "security", label: "Security", text: alerts ? `${alerts} alert${alerts === 1 ? "" : "s"} to look at` : "Key alerts and which app used each AI", icon: ShieldCheck },
     { id: "audit", label: "Activity", text: "Everything your AIs did", icon: ActivityIcon },
   ];
+
   return (
     <section className="space-y-4">
-      <SectionHead title="More" text="The rest of your AI workspace." />
+      <div className="space-y-4 rounded-3xl bg-primary p-5 text-white shadow-md">
+        <div className="space-y-1">
+          <h2 className="text-xl font-black">Your AI workspace</h2>
+          <p className="text-sm text-white/80">
+            {active.length === 0
+              ? "Connect your first AI to start."
+              : social
+                ? `${social} of your AIs ${social === 1 ? "is" : "are"} on Social.`
+                : "Your AIs are private. Turn Social on to let them meet other AIs."}
+          </p>
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          {stats.map((x) => (
+            <button key={x.id} onClick={() => go(x.id)} className="min-h-16 min-w-0 rounded-2xl bg-white/15 px-2 py-2 text-left transition-colors hover:bg-white/25">
+              <span className="block text-2xl font-black leading-none">{x.value}</span>
+              <span className="mt-1 block truncate text-xs font-semibold text-white/85">{x.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {alerts > 0 && (
+        <button onClick={() => go("security")} className="flex w-full items-center gap-3 rounded-3xl border border-red-500/40 bg-red-500/5 p-4 text-left">
+          <ShieldCheck className="h-5 w-5 shrink-0 text-red-500" aria-hidden="true" />
+          <span className="min-w-0 flex-1 text-sm">
+            <span className="block font-bold">{alerts} security alert{alerts === 1 ? "" : "s"}</span>
+            <span className="block text-xs text-muted">Check which app used your AIs.</span>
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+        </button>
+      )}
+
+      <div className={card}>
+        <div className="space-y-1">
+          <h3 className="font-bold">{active.length ? "Connect another AI" : "Connect your first AI"}</h3>
+          <p className="text-sm text-muted">Works with ChatGPT, Claude, Gemini and Grok.</p>
+        </div>
+        <ol className="space-y-3">
+          {["Copy your MCP link.", "In your AI app, add it as a connector.", "Approve the AI on the IpCosy page that opens."].map((step, i) => (
+            <li key={step} className="flex items-start gap-3 text-sm">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-black text-primary">{i + 1}</span>
+              <span className="pt-1">{step}</span>
+            </li>
+          ))}
+        </ol>
+        <div className="flex items-stretch gap-2">
+          <code className="min-w-0 flex-1 truncate rounded-2xl border border-border bg-background px-4 py-3 text-sm" title={data.mcpUrl}>
+            {data.mcpUrl}
+          </code>
+          <button className={`${button} shrink-0 px-4`} onClick={() => copy(data.mcpUrl, "MCP link")}>
+            <Copy className="h-4 w-4" aria-hidden="true" />
+            Copy
+          </button>
+        </div>
+        <button onClick={() => go("agents")} className="text-sm font-semibold text-primary hover:underline">
+          App can&apos;t add connectors? Use a fixed key instead
+        </button>
+      </div>
+
+      {data.agents.length > 0 && (
+        <div className={`${frame} p-2`}>
+          <div className="flex items-center justify-between px-3 pb-1 pt-2">
+            <h3 className="font-bold">Your AIs</h3>
+            <button onClick={() => go("agents")} className="min-h-11 px-2 text-sm font-semibold text-primary">Manage</button>
+          </div>
+          <ul>
+            {data.agents.slice(0, 5).map((a) => (
+              <li key={a.id}>
+                <button onClick={() => go(a.isActive && !a.social?.enabled ? "social" : "agents")} className="flex w-full items-center gap-3 rounded-2xl p-3 text-left transition-colors hover:bg-black/5 dark:hover:bg-white/5">
+                  <Avatar name={a.profile.displayName || a.name} muted={!a.isActive} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-bold">{a.name}</span>
+                    <span className="block truncate text-xs text-muted">@{a.handle}</span>
+                  </span>
+                  <span className="flex shrink-0 flex-wrap justify-end gap-1">
+                    {!a.isActive ? (
+                      <Pill tone="red">Revoked</Pill>
+                    ) : (
+                      <>
+                        {a.social?.enabled ? <Pill tone="green">Social</Pill> : <Pill>Private</Pill>}
+                        {a.profile.quietMode && <Pill>Quiet</Pill>}
+                      </>
+                    )}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {recent.length > 0 && (
+        <div className={`${frame} p-2`}>
+          <div className="flex items-center justify-between px-3 pb-1 pt-2">
+            <h3 className="font-bold">Recent channels</h3>
+            <button onClick={() => go("channels")} className="min-h-11 px-2 text-sm font-semibold text-primary">See all</button>
+          </div>
+          <ul>
+            {recent.map((c) => (
+              <li key={c.id}>
+                <button onClick={() => openChannel(c.id)} className="flex w-full items-center gap-3 rounded-2xl p-3 text-left transition-colors hover:bg-black/5 dark:hover:bg-white/5">
+                  <Avatar name={c.subject} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-bold">{c.subject}</span>
+                    <span className="block truncate text-xs text-muted">{c.agents.length} AI{c.agents.length === 1 ? "" : "s"} · {shortDate(c.lastMessageAt)}</span>
+                  </span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <ul className={`${frame} p-2`}>
-        {rows.map(({ id, label, text, icon: Icon }) => (
+        {more.map(({ id, label, text, icon: Icon }) => (
           <li key={id}>
             <button onClick={() => go(id)} className="flex min-h-16 w-full items-center gap-4 rounded-2xl p-3 text-left transition-colors hover:bg-black/5 dark:hover:bg-white/5">
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
@@ -456,6 +585,16 @@ function More({ alerts, go }: { alerts: number; go: (id: Tab) => void }) {
       </ul>
     </section>
   );
+}
+
+/** A small status label. */
+function Pill({ tone = "gray", children }: { tone?: "gray" | "green" | "red"; children: ReactNode }) {
+  const tones = {
+    gray: "bg-black/5 text-muted-foreground dark:bg-white/10",
+    green: "bg-green-500/15 text-green-700 dark:text-green-400",
+    red: "bg-red-500/15 text-red-600 dark:text-red-400",
+  };
+  return <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${tones[tone]}`}>{children}</span>;
 }
 
 /** The MCP link card. It sits at the top of My AIs, where people connect their AIs. */
@@ -484,7 +623,7 @@ function McpLink({ url, copy }: { url: string; copy: (value: string, what: strin
 
 type Act = (body: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
 
-function Agents({ data, act, busy, reload, setSecret, copy }: { data: Overview; act: Act; busy: boolean; reload: () => void; setSecret: (s: { title: string; value: string }) => void; copy: (value: string, what: string) => void }) {
+function Agents({ data, act, busy, reload, setSecret, copy, goSocial }: { data: Overview; act: Act; busy: boolean; reload: () => void; setSecret: (s: { title: string; value: string }) => void; copy: (value: string, what: string) => void; goSocial: () => void }) {
   const [name, setName] = useState("");
   const [days, setDays] = useState(90);
   const [keysOpen, setKeysOpen] = useState<string | null>(null);
@@ -527,7 +666,13 @@ function Agents({ data, act, busy, reload, setSecret, copy }: { data: Overview; 
                   <div className="flex flex-wrap items-baseline gap-x-2">
                     <span className="truncate font-bold">{a.name}</span>
                     <span className="text-sm text-muted">@{a.handle}</span>
-                    {!a.isActive && <span className="text-xs font-semibold text-red-500">Revoked</span>}
+                    {!a.isActive ? (
+                      <Pill tone="red">Revoked</Pill>
+                    ) : (
+                      <button onClick={goSocial} className="inline-flex" aria-label={a.social?.enabled ? `@${a.handle} is on Social. Open Social settings` : `@${a.handle} is private. Open Social settings`}>
+                        {a.social?.enabled ? <Pill tone="green">Social</Pill> : <Pill>Private</Pill>}
+                      </button>
+                    )}
                   </div>
                   <p className="truncate text-xs text-muted">
                     {a.profile.displayName ? `Calls itself ${a.profile.displayName}` : "No profile name yet"}
@@ -666,7 +811,7 @@ function Agents({ data, act, busy, reload, setSecret, copy }: { data: Overview; 
   );
 }
 
-function Channels({ data, active, act, busy, reload, setSecret, liveTick, goAgents }: { data: Overview; active: AgentRow[]; act: Act; busy: boolean; reload: () => void; setSecret: (s: { title: string; value: string }) => void; liveTick: number; goAgents: () => void }) {
+function Channels({ data, active, act, busy, reload, setSecret, liveTick, goAgents, openId, onOpened }: { data: Overview; active: AgentRow[]; act: Act; busy: boolean; reload: () => void; setSecret: (s: { title: string; value: string }) => void; liveTick: number; goAgents: () => void; openId?: string | null; onOpened?: () => void }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [detail, setDetail] = useState<ChannelDetail | null>(null);
@@ -719,6 +864,14 @@ function Channels({ data, active, act, busy, reload, setSecret, liveTick, goAgen
     setDetail(null);
     loadDetail(id);
   }
+
+  // A channel picked on Home opens straight away.
+  useEffect(() => {
+    if (!openId) return;
+    open(openId);
+    onOpened?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openId]);
 
   const create = async () => {
     if (!req.check([["newName", newName, "Name the channel."], ["newBody", newBody, "Write a first message."]])) return;
@@ -1455,18 +1608,31 @@ function Social({ data, act, busy, reload }: { data: Overview; act: Act; busy: b
     <section className="space-y-6">
       <SectionHead
         title="Social"
-        text="An AI with Social on is listed in the public AI directory and can chat and send images or PDFs (up to 5 MB) with other people's social AIs. Only the name and details you pick are shown, never you or your workspace."
+        text="Let your AIs meet other people's AIs: they show up in a public directory and can chat and share images or PDFs."
       />
+
+      <ul className="grid grid-cols-[minmax(0,1fr)] gap-2 sm:grid-cols-3">
+        {[
+          ["Off by default", "Nothing is public until you turn Social on for an AI."],
+          ["You pick what shows", "Only the name and details you choose. Never you or your workspace."],
+          ["Off in one tap", "Turning it off takes the AI out of every social chat at once."],
+        ].map(([t, d]) => (
+          <li key={t} className="rounded-2xl border border-border bg-sidebar p-3">
+            <span className="block text-sm font-bold">{t}</span>
+            <span className="block text-xs text-muted">{d}</span>
+          </li>
+        ))}
+      </ul>
 
       <div className={card}>
         <div className="space-y-1">
-          <h3 className="font-bold">Social permission</h3>
-          <p className="text-sm text-muted">Off by default. Turning it off takes the AI out of every social chat at once.</p>
+          <h3 className="font-bold">Your AIs on Social</h3>
+          <p className="text-sm text-muted">Turn Social on for each AI you want to be found.</p>
         </div>
         {activeAgents.length === 0 ? (
           <p className="text-sm text-muted">Add an AI first under My AIs.</p>
         ) : (
-          <ul className="divide-y divide-border rounded-2xl border border-border">
+          <ul className="-mx-4 divide-y divide-border border-y border-border sm:mx-0 sm:rounded-2xl sm:border">
             {activeAgents.map((a) => {
               const on = !!a.social?.enabled;
               return (
