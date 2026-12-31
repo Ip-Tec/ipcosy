@@ -251,7 +251,7 @@ export function SupportView() {
       {header}
       <div className="flex min-h-0 flex-1">
         {/* Phones: the list or one conversation. Bigger screens: both side by side. */}
-        <div className={`min-h-0 flex-col md:flex md:w-[380px] md:shrink-0 md:border-r md:border-border ${selected ? "hidden" : "flex flex-1"}`}>{list}</div>
+        <div className={`min-h-0 min-w-0 flex-col md:flex md:w-[380px] md:shrink-0 md:border-r md:border-border ${selected ? "hidden" : "flex flex-1"}`}>{list}</div>
         <div className={`min-h-0 min-w-0 flex-1 flex-col ${selected ? "flex" : "hidden md:flex"}`}>
           {conversation || (
             <div className="flex flex-1 items-center justify-center p-6 text-center text-sm text-muted-foreground">Pick a question to see the conversation.</div>
