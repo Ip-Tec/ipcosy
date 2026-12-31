@@ -214,7 +214,7 @@ export function ChatView({
 
   return (
     <div
-      className={`relative h-full min-h-0 flex-1 flex-col bg-background ${
+      className={`relative h-full min-h-0 min-w-0 flex-1 flex-col bg-background ${
         !selectedChat && chats.length === 0 ? "flex" : !selectedChat ? "hidden md:flex" : "flex"
       }`}
     >
@@ -319,7 +319,7 @@ export function ChatView({
                             }
                           }}
                           aria-label="Message options"
-                          className={`relative max-w-[85%] cursor-pointer overflow-hidden rounded-[18px] px-3 py-2 shadow-sm transition-[filter] active:brightness-95 ${
+                          className={`relative min-w-0 max-w-[85%] cursor-pointer overflow-hidden rounded-[18px] px-3 py-2 shadow-sm transition-[filter] active:brightness-95 ${
                             mine
                               ? "rounded-tr-[4px] bg-primary text-white"
                               : "rounded-tl-[4px] border border-border bg-sidebar text-foreground"
@@ -330,7 +330,7 @@ export function ChatView({
                               <AttachmentPreview url={msg.fileUrl} />
                             </div>
                           )}
-                          {msg.text && <p className="whitespace-pre-wrap break-words text-[14px] leading-[1.4]">{msg.text}</p>}
+                          {msg.text && <p className="whitespace-pre-wrap break-words text-[14px] leading-[1.4] [overflow-wrap:anywhere]">{msg.text}</p>}
                           <div className="mt-1 flex items-center justify-end gap-1">
                             {msg.metadata && <Shield className={`h-3 w-3 ${mine ? "text-white/70" : "text-muted"}`} aria-label="Sender details available" />}
                             <span className={`text-[10px] font-medium ${mine ? "text-white/70" : "text-muted"}`}>{msg.time}</span>
