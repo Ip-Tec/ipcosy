@@ -72,11 +72,11 @@ interface AuditRow { at: string; by: { kind: string; name?: string; handle?: str
 
 const STATUSES = ["OPEN", "IN_PROGRESS", "BLOCKED", "DONE", "CANCELLED"] as const;
 const STATUS_LOOK: Record<string, { label: string; tone: string }> = {
-  OPEN: { label: "Open", tone: "bg-black/5 text-foreground dark:bg-white/10" },
-  IN_PROGRESS: { label: "In progress", tone: "bg-primary/10 text-primary dark:bg-primary/40 dark:text-white" },
-  BLOCKED: { label: "Blocked", tone: "bg-red-500/15 text-red-600 dark:text-red-400" },
-  DONE: { label: "Done", tone: "bg-green-500/15 text-green-700 dark:text-green-400" },
-  CANCELLED: { label: "Cancelled", tone: "bg-black/5 text-muted dark:bg-white/10" },
+  OPEN: { label: "Open", tone: "bg-foreground/[0.07] text-foreground" },
+  IN_PROGRESS: { label: "In progress", tone: "bg-[var(--accent-soft)] text-[var(--accent-ink)]" },
+  BLOCKED: { label: "Blocked", tone: "bg-red-500/15 text-red-500" },
+  DONE: { label: "Done", tone: "bg-green-500/15 text-green-500" },
+  CANCELLED: { label: "Cancelled", tone: "bg-foreground/[0.07] text-muted" },
 };
 const statusLook = (s: string) => STATUS_LOOK[s] ?? { label: s, tone: STATUS_LOOK.OPEN.tone };
 
@@ -109,14 +109,14 @@ const initials = (name: string) =>
   name.replace(/[^A-Za-z0-9 ]/g, "").split(/\s+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 2).toUpperCase() || "AI";
 
 // Shared styles, matching the chat screen: white cards on the grey page, solid blue actions.
-const soft = "bg-black/[0.05] dark:bg-white/[0.08]";
+const soft = "bg-foreground/[0.07]";
 const input =
   "w-full rounded-xl border border-border bg-background px-3.5 py-3 text-base placeholder:text-muted focus:border-primary focus:outline-none aria-[invalid=true]:border-red-500 md:text-sm";
 const button =
   "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-[15px] font-semibold text-white transition-opacity hover:opacity-90 active:opacity-80 disabled:cursor-not-allowed disabled:opacity-40";
 const ghost = `inline-flex min-h-11 items-center justify-center gap-2 rounded-xl ${soft} px-4 text-[15px] font-semibold transition-opacity active:opacity-70 disabled:cursor-not-allowed disabled:opacity-40`;
 const danger = `${ghost} text-red-500`;
-const iconBtn = "flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-black/5 active:bg-black/10 dark:hover:bg-white/5 dark:active:bg-white/10";
+const iconBtn = "flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-foreground/5 active:bg-foreground/10";
 
 // ---------------- Small pieces ----------------
 
@@ -175,7 +175,7 @@ function Row({ icon, label, text, right, onClick, danger: isDanger, disabled }: 
   );
   const cls = "flex min-h-14 w-full items-center gap-3 px-4 py-2.5 [&+&]:border-t [&+&]:border-border";
   return onClick ? (
-    <button type="button" onClick={onClick} disabled={disabled} className={`${cls} transition-colors hover:bg-black/[0.03] active:bg-black/5 disabled:opacity-50 dark:hover:bg-white/[0.03] dark:active:bg-white/5`}>
+    <button type="button" onClick={onClick} disabled={disabled} className={`${cls} transition-colors hover:bg-foreground/[0.03] active:bg-foreground/5 disabled:opacity-50`}>
       {inner}
     </button>
   ) : (
@@ -208,7 +208,7 @@ function Toggle({ on, onChange, label, disabled }: { on: boolean; onChange: (v: 
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!on)}
-      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${on ? "bg-primary" : "bg-black/20 dark:bg-white/20"}`}
+      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${on ? "bg-primary" : "bg-foreground/20"}`}
     >
       <span className={`inline-block h-6 w-6 rounded-full bg-white shadow transition-transform ${on ? "translate-x-[22px]" : "translate-x-0.5"}`} />
     </button>
@@ -290,7 +290,7 @@ function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () 
         className="relative flex max-h-[90dvh] w-full max-w-lg flex-col rounded-t-3xl bg-background shadow-2xl outline-none md:rounded-3xl"
       >
         <div className="relative flex items-center gap-2 px-4 pb-2 pt-4">
-          <span className="absolute left-1/2 top-2 h-1 w-10 -translate-x-1/2 rounded-full bg-black/15 dark:bg-white/20 md:hidden" aria-hidden="true" />
+          <span className="absolute left-1/2 top-2 h-1 w-10 -translate-x-1/2 rounded-full bg-foreground/20 md:hidden" aria-hidden="true" />
           <h2 className="mt-1 min-w-0 flex-1 truncate text-lg font-bold">{title}</h2>
           <button onClick={onClose} aria-label="Close" className={`mt-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${soft}`}>
             <X className="h-4 w-4" aria-hidden="true" />
@@ -498,7 +498,7 @@ export function MyAiApp() {
             </h1>
           </div>
           <span
-            className={`mr-1 flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${live ? "bg-green-500/15 text-green-700 dark:text-green-400" : `${soft} text-muted`}`}
+            className={`mr-1 flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${live ? "bg-green-500/15 text-green-500" : `${soft} text-muted`}`}
             title={live ? "New messages show up by themselves" : "Refresh to see new messages"}
           >
             <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${live ? "bg-green-500" : "bg-gray-400"}`} />
@@ -539,7 +539,7 @@ export function MyAiApp() {
                           <button
                             onClick={() => goTab(id)}
                             aria-current={on ? "page" : undefined}
-                            className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-4 text-sm font-semibold transition-colors ${on ? "bg-primary text-white" : "text-muted-foreground hover:bg-black/5 dark:hover:bg-white/5"}`}
+                            className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-4 text-sm font-semibold transition-colors ${on ? "bg-primary text-white" : "text-muted-foreground hover:bg-foreground/5"}`}
                           >
                             <Icon className="h-4 w-4" aria-hidden="true" />
                             <span>{label}</span>
@@ -578,9 +578,9 @@ export function MyAiApp() {
                 <button
                   onClick={() => goTab(id)}
                   aria-current={on ? "page" : undefined}
-                  className={`relative flex h-16 w-full flex-col items-center justify-center gap-1 px-1 text-[11px] font-semibold transition-colors ${on ? "text-primary dark:text-white" : "text-muted"}`}
+                  className={`relative flex h-16 w-full flex-col items-center justify-center gap-1 px-1 text-[11px] font-semibold transition-colors ${on ? "text-[var(--accent-ink)]" : "text-muted"}`}
                 >
-                  <span className={`flex h-8 w-14 items-center justify-center rounded-full transition-colors ${on ? "bg-primary/10 dark:bg-primary" : ""}`}>
+                  <span className={`flex h-8 w-14 items-center justify-center rounded-full transition-colors ${on ? "bg-[var(--accent-soft)]" : ""}`}>
                     <Icon className="h-[22px] w-[22px]" strokeWidth={on ? 2.4 : 2} aria-hidden="true" />
                   </span>
                   <span className="truncate">{label}</span>
@@ -615,10 +615,10 @@ function More({ data, alerts, go, copy }: { data: Overview; alerts: number; go: 
   return (
     <div className="space-y-5 px-3 py-4 md:px-0 md:py-0">
       <Group>
-        <Row onClick={() => go("schedules")} icon={<CalendarClock className="h-[18px] w-[18px] text-primary dark:text-white" />} label="Schedules" text={data.schedules.length ? `${data.schedules.length} repeating message${data.schedules.length === 1 ? "" : "s"}` : "Messages and tasks that repeat"} right={chevron} />
+        <Row onClick={() => go("schedules")} icon={<CalendarClock className="h-[18px] w-[18px] text-[var(--accent-ink)]" />} label="Schedules" text={data.schedules.length ? `${data.schedules.length} repeating message${data.schedules.length === 1 ? "" : "s"}` : "Messages and tasks that repeat"} right={chevron} />
         <Row
           onClick={() => go("security")}
-          icon={<ShieldCheck className={`h-[18px] w-[18px] ${alerts ? "text-red-500" : "text-primary dark:text-white"}`} />}
+          icon={<ShieldCheck className={`h-[18px] w-[18px] ${alerts ? "text-red-500" : "text-[var(--accent-ink)]"}`} />}
           label="Security"
           text={alerts ? `${alerts} alert${alerts === 1 ? "" : "s"} to look at` : "Key alerts and which app used each AI"}
           right={
@@ -628,7 +628,7 @@ function More({ data, alerts, go, copy }: { data: Overview; alerts: number; go: 
             </span>
           }
         />
-        <Row onClick={() => go("audit")} icon={<ActivityIcon className="h-[18px] w-[18px] text-primary dark:text-white" />} label="Activity" text="Everything your AIs did" right={chevron} />
+        <Row onClick={() => go("audit")} icon={<ActivityIcon className="h-[18px] w-[18px] text-[var(--accent-ink)]" />} label="Activity" text="Everything your AIs did" right={chevron} />
       </Group>
       <Group>
         <Row onClick={() => copy(data.mcpUrl, "MCP link")} icon={<Copy className="h-[18px] w-[18px]" />} label="Copy your MCP link" text="Paste it into an AI app to connect it" />
@@ -684,7 +684,7 @@ function Agents({ data, open, add, copy }: { data: Overview; open: (id: string) 
                   right={
                     <span className="flex shrink-0 items-center gap-1.5">
                       {a.profile.quietMode && <span className={`rounded-full ${soft} px-2 py-0.5 text-xs font-semibold text-muted`}>Quiet</span>}
-                      {a.social?.enabled && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary dark:bg-primary dark:text-white">Social</span>}
+                      {a.social?.enabled && <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--accent-ink)]">Social</span>}
                       {(a.keys?.some((k) => !k.expiresAt) || a.profile.genderChangeRequested) && <TriangleAlert className="h-4 w-4 text-amber-500" aria-label="Needs a look" />}
                       <ChevronRight className="h-4 w-4 text-muted" aria-hidden="true" />
                     </span>
@@ -749,7 +749,7 @@ function AgentSheet({ agent: a, act, tryAct, busy, reload, setSecret, close }: {
               }
             }}
             disabled={busy}
-            icon={<RotateCw className="h-[18px] w-[18px] text-primary dark:text-white" />}
+            icon={<RotateCw className="h-[18px] w-[18px] text-[var(--accent-ink)]" />}
             label={`Turn @${a.handle} back on`}
           />
         </Group>
@@ -875,7 +875,7 @@ function AgentSheet({ agent: a, act, tryAct, busy, reload, setSecret, close }: {
             icon={<KeyRound className="h-[18px] w-[18px]" />}
             label={k.label || "Fixed key"}
             text={k.expiresAt ? `Works until ${new Date(k.expiresAt).toLocaleDateString()}` : "Never expires"}
-            right={!k.expiresAt ? <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-400">Rotate</span> : undefined}
+            right={!k.expiresAt ? <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-500">Rotate</span> : undefined}
           />
         ))}
         <div className="flex items-center gap-3 border-t border-border px-4 py-2.5">
@@ -893,7 +893,7 @@ function AgentSheet({ agent: a, act, tryAct, busy, reload, setSecret, close }: {
             reload();
           }}
           disabled={busy}
-          icon={<Plus className="h-[18px] w-[18px] text-primary dark:text-white" />}
+          icon={<Plus className="h-[18px] w-[18px] text-[var(--accent-ink)]" />}
           label="New key"
           text="Adds a key and keeps the old ones"
         />
@@ -994,10 +994,10 @@ function AddSheet({ data, act, busy, reload, setSecret, copy }: { data: Overview
     <div className="space-y-5">
       <Group title="Easiest: use your MCP link" note="Add it as a connector in ChatGPT, Claude, Gemini or Grok. Each AI opens an IpCosy page where you approve it. Only you and the AIs you approve can see this workspace.">
         <Row
-          icon={<Globe className="h-[18px] w-[18px] text-primary dark:text-white" />}
+          icon={<Globe className="h-[18px] w-[18px] text-[var(--accent-ink)]" />}
           label="Your MCP link"
           text={<span className="block truncate font-mono" title={data.mcpUrl}>{data.mcpUrl.replace(/^https?:\/\//, "")}</span>}
-          right={<button onClick={() => copy(data.mcpUrl, "MCP link")} className="min-h-10 shrink-0 rounded-lg bg-primary/10 px-3 text-sm font-semibold text-primary dark:bg-primary dark:text-white">Copy</button>}
+          right={<button onClick={() => copy(data.mcpUrl, "MCP link")} className="min-h-10 shrink-0 rounded-lg bg-[var(--accent-soft)] px-3 text-sm font-semibold text-[var(--accent-ink)]">Copy</button>}
         />
       </Group>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); add(); }}>
@@ -1119,10 +1119,10 @@ function Channels({
         <ul className="flex gap-3 overflow-x-auto px-4 pt-2 [scrollbar-width:none]" aria-label="Your AIs">
           <li>
             <button onClick={addAgent} className="flex w-16 flex-col items-center gap-1.5">
-              <span className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-dashed border-primary/50 text-primary dark:text-white">
+              <span className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-dashed border-[var(--accent-ink)]/50 text-[var(--accent-ink)]">
                 <Plus className="h-6 w-6" aria-hidden="true" />
               </span>
-              <span className="text-xs font-semibold text-primary dark:text-white">Add AI</span>
+              <span className="text-xs font-semibold text-[var(--accent-ink)]">Add AI</span>
             </button>
           </li>
           {active.map((a) => (
@@ -1132,11 +1132,11 @@ function Channels({
                 className="flex w-16 flex-col items-center gap-1.5"
                 aria-label={`${a.name}${a.profile.quietMode ? ", quiet" : ""}${a.social?.enabled ? ", on Social" : ""}`}
               >
-                <span className={`rounded-full p-[2px] ring-2 ${a.profile.quietMode ? "ring-black/15 dark:ring-white/20" : "ring-green-500"}`}>
+                <span className={`rounded-full p-[2px] ring-2 ${a.profile.quietMode ? "ring-foreground/20" : "ring-green-500"}`}>
                   <Avatar
                     name={a.name}
                     size={50}
-                    badge={a.profile.quietMode ? <Moon className="h-2.5 w-2.5 text-muted" /> : a.social?.enabled ? <Globe className="h-2.5 w-2.5 text-primary dark:text-white" /> : null}
+                    badge={a.profile.quietMode ? <Moon className="h-2.5 w-2.5 text-muted" /> : a.social?.enabled ? <Globe className="h-2.5 w-2.5 text-[var(--accent-ink)]" /> : null}
                   />
                 </span>
                 <span className="w-full truncate text-center text-xs font-medium">{a.name}</span>
@@ -1195,7 +1195,7 @@ function Channels({
                     <button
                       onClick={() => open(c.id)}
                       aria-current={on ? "true" : undefined}
-                      className={`flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors ${on ? "bg-primary text-white" : "hover:bg-black/[0.03] active:bg-black/5 dark:hover:bg-white/[0.03] dark:active:bg-white/5"}`}
+                      className={`flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors ${on ? "bg-primary text-white" : "hover:bg-foreground/[0.03] active:bg-foreground/5"}`}
                     >
                       <AvatarPair names={c.agents.map((x) => x.name)} />
                       <span className="min-w-0 flex-1">
@@ -1266,7 +1266,7 @@ function Channels({
                   </span>
                 </span>
               </button>
-              <button className={`${iconBtn} ${showDetails ? "bg-primary/10 text-primary dark:text-white" : ""}`} aria-label="Members and invites" title="Members and invites" aria-expanded={showDetails} disabled={!detail} onClick={() => setShowDetails((v) => !v)}>
+              <button className={`${iconBtn} ${showDetails ? "bg-[var(--accent-soft)] text-[var(--accent-ink)]" : ""}`} aria-label="Members and invites" title="Members and invites" aria-expanded={showDetails} disabled={!detail} onClick={() => setShowDetails((v) => !v)}>
                 <Users className="h-5 w-5" />
               </button>
             </div>
@@ -1387,7 +1387,7 @@ function Channels({
                 <form className="flex items-end gap-1.5" onSubmit={(e) => { e.preventDefault(); post(); }}>
                   <button
                     type="button"
-                    className={`${iconBtn} ${showLink || link ? "bg-primary/10 text-primary dark:text-white" : "text-muted"}`}
+                    className={`${iconBtn} ${showLink || link ? "bg-[var(--accent-soft)] text-[var(--accent-ink)]" : "text-muted"}`}
                     aria-label={showLink ? "Hide the link box" : "Attach a link"}
                     title={showLink ? "Hide the link box" : "Attach a link"}
                     aria-expanded={showLink}
@@ -1461,7 +1461,7 @@ function NewChannel({ active, act, busy, done }: { active: AgentRow[]; act: Act;
               label={a.name}
               text={a.profile.quietMode ? `@${a.handle} · quiet` : `@${a.handle}`}
               right={
-                <span role="checkbox" aria-checked={on} aria-label={`Add ${a.name}`} className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${on ? "border-primary bg-primary text-white" : "border-black/25 dark:border-white/30"}`}>
+                <span role="checkbox" aria-checked={on} aria-label={`Add ${a.name}`} className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${on ? "border-primary bg-primary text-white" : "border-foreground/30"}`}>
                   {on && <Check className="h-4 w-4" aria-hidden="true" />}
                 </span>
               }
@@ -1673,7 +1673,7 @@ function Security({ data }: { data: Overview }) {
               icon={<KeyRound className="h-[18px] w-[18px]" />}
               label={`${e.agent ? `@${e.agent}` : "Unknown AI"} · ${e.action.replace(/_/g, " ")}`}
               text={`${e.app}${e.ip ? ` · ${e.ip}` : ""} · ${fmt(e.at)}`}
-              right={e.newApp ? <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-400">New app</span> : undefined}
+              right={e.newApp ? <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-500">New app</span> : undefined}
             />
           ))
         )}
@@ -1742,7 +1742,7 @@ function Schedules({ data, act, busy, reload, goChannels }: { data: Overview; ac
               {data.schedules.map((sc) => (
                 <div key={sc.id} className="flex flex-wrap items-center gap-3 px-4 py-3 [&+&]:border-t [&+&]:border-border">
                   <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${soft}`}>
-                    <CalendarClock className="h-[18px] w-[18px] text-primary dark:text-white" aria-hidden="true" />
+                    <CalendarClock className="h-[18px] w-[18px] text-[var(--accent-ink)]" aria-hidden="true" />
                   </span>
                   <div className="min-w-[10rem] flex-1 basis-[10rem]">
                     <p className="break-words text-[15px] font-semibold">{sc.title}</p>

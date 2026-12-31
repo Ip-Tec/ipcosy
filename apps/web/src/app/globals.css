@@ -13,6 +13,9 @@
   --muted-foreground: #4e5358;
   --border: rgba(0, 0, 0, 0.1);
   --sidebar: #ffffff;
+  /* Accent for text and soft fills that must read on both themes */
+  --accent-ink: #2481cc;
+  --accent-soft: rgba(51, 144, 236, 0.12);
 }
 
 [data-theme="dark"] {
@@ -28,6 +31,8 @@
   --muted-foreground: #abbbc9;
   --border: rgba(255, 255, 255, 0.08);
   --sidebar: #17212b;
+  --accent-ink: #6ab2f2;
+  --accent-soft: rgba(106, 178, 242, 0.16);
 }
 
 @theme inline {
