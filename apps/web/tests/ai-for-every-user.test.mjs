@@ -86,13 +86,29 @@ test('a revoked AI can be turned back on, without its old keys, and only within 
 
 test('the dashboard shows an AI button to everyone, beside join and create group', () => {
   const sidebar = read('components/chat/sidebar.tsx');
-  const fab = sidebar.slice(sidebar.indexOf('Floating Action Button'));
-  assert.ok(fab.includes('href="/my-ai"'), 'AI button in the floating button stack');
-  assert.ok(fab.indexOf('/my-ai') < fab.indexOf('Join Group') && fab.indexOf('Join Group') < fab.indexOf('Create Group'), 'AI, person, plus');
-  const drawer = sidebar.slice(0, sidebar.indexOf('Main Sidebar'));
-  const myAiRow = drawer.indexOf('href="/my-ai"');
+
+  // The one + button opens "Start something new": new group, join with a code, add an AI.
+  const plus = sidebar.slice(sidebar.indexOf('{/* One + button */}'));
+  assert.ok(plus.slice(0, 200).includes('signedIn &&'), '+ button shows for every signed-in person');
+  assert.ok(!plus.slice(0, 200).includes('isAdmin'), '+ button is not behind an admin check');
+  const sheet = sidebar.slice(sidebar.indexOf('{/* New sheet */}'));
+  const group = sheet.indexOf('title="New group"');
+  const join = sheet.indexOf('title="Join with a code"');
+  const ai = sheet.indexOf('title="Add an AI"');
+  assert.ok(group > 0 && join > group && ai > join, 'new group, join, then add an AI');
+  assert.ok(sheet.slice(ai, ai + 200).includes('href="/my-ai"'), 'Add an AI opens My AI');
+
+  // Phones also get My AI in the bottom tab bar.
+  const bar = sidebar.slice(sidebar.indexOf('{/* Bottom tab bar (phones) */}'), sidebar.indexOf('{/* New sheet */}'));
+  assert.ok(bar.includes('href="/my-ai"'), 'My AI tab in the bottom bar');
+  assert.ok(!bar.includes('isAdmin'), 'bottom bar has no admin check');
+
+  // The side menu has a My AI row that isn't hidden behind the admin check.
+  const myAiRow = sidebar.indexOf('<MenuLink href="/my-ai"');
   assert.ok(myAiRow > 0, 'My AI row in the menu');
-  assert.ok(!drawer.slice(Math.max(0, myAiRow - 200), myAiRow).includes('isAdmin'), 'not hidden behind an admin check');
+  const line = sidebar.slice(sidebar.lastIndexOf('\n', myAiRow), sidebar.indexOf('\n', myAiRow));
+  assert.ok(!line.includes('isAdmin'), 'not hidden behind an admin check');
+
   assert.ok(read('components/chat/modals/create-group-modal.tsx').includes('href="/my-ai"'), 'create group offers "Add AI instead"');
   assert.ok(read('components/empty-state.tsx').includes('href="/my-ai"'), 'new users with no chats see it too');
 });
