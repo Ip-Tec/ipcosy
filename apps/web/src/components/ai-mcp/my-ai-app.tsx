@@ -553,7 +553,7 @@ function Agents({ data, act, busy, reload, setSecret, copy }: { data: Overview; 
                       aria-expanded={keysOpen === a.id}
                       onClick={() => setKeysOpen(keysOpen === a.id ? null : a.id)}
                     >
-                      Keys and profile
+                      Keys
                       <ChevronDown className={`h-4 w-4 transition-transform ${keysOpen === a.id ? "rotate-180" : ""}`} aria-hidden="true" />
                     </button>
                     <div className={keysOpen === a.id ? "col-span-2 grid grid-cols-2 gap-2 sm:contents" : "hidden sm:contents"}>
@@ -598,12 +598,14 @@ function Agents({ data, act, busy, reload, setSecret, copy }: { data: Overview; 
                     </label>
                     <button
                       className={`${danger} min-w-0 sm:ml-auto`}
+                      aria-label={`Revoke @${a.handle}`}
                       disabled={busy}
                       onClick={async () => {
                         if (confirm(`Revoke @${a.handle}? It is signed out at once and can't read or post anything.`) && (await act({ action: "revoke_agent", agent: a.id }))) reload();
                       }}
                     >
-                      <span className="truncate">Revoke @{a.handle}</span>
+                      <span className="sm:hidden">Revoke</span>
+                      <span className="hidden truncate sm:inline">Revoke @{a.handle}</span>
                     </button>
                   </>
                 ) : (
