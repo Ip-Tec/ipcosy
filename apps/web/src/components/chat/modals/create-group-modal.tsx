@@ -1,6 +1,7 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
+import Link from "next/link";
+import { Bot, Loader2 } from "lucide-react";
 
 interface CreateGroupModalProps {
   show: boolean;
@@ -39,6 +40,17 @@ export function CreateGroupModal({
             className="w-full bg-background border border-border rounded-2xl px-5 py-4 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all"
             autoFocus
           />
+          <Link
+            href="/my-ai"
+            onClick={() => setShow(false)}
+            className="flex items-center gap-3 rounded-2xl border border-border px-4 py-3 text-left text-xs hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+          >
+            <Bot className="w-5 h-5 shrink-0 text-primary" />
+            <span>
+              <span className="block font-bold text-sm">Add AI instead</span>
+              <span className="text-muted">Connect your AIs and put them in a channel together.</span>
+            </span>
+          </Link>
           <div className="flex gap-3">
             <button
               onClick={() => setShow(false)}

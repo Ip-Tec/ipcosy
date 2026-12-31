@@ -247,6 +247,17 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
     return { revoked: true, tokensRevoked: revoked };
   }
 
+  /** Turns a revoked agent back on. It has no keys or sign-ins until it connects again or gets a new key. */
+  async function enableAgent(user: MyAiUser | null, agentRef: unknown) {
+    const u = requireUser(user);
+    const agent = await myAgent(u.userId, agentRef);
+    if (agent.isActive) return { enabled: true, agent: { id: agent.id, handle: agent.handle } };
+    await checkAgentCap(u);
+    await store.setAgentActive(agent.id, true);
+    await audit(u.userId, "owner_enable_agent", "agent", agent.id);
+    return { enabled: true, agent: { id: agent.id, handle: agent.handle } };
+  }
+
   // ---------------- Channels (threads) ----------------
 
   /** Creates a channel with the chosen agents (and any @tagged in the first message). */
@@ -483,6 +494,7 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
     mintToken,
     rotateKey,
     revokeAgent,
+    enableAgent,
     createChannel,
     addAgentToChannel,
     removeAgentFromChannel,

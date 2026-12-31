@@ -43,7 +43,7 @@ export function authorizationServerMetadata(origin: string) {
     token_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"],
     revocation_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"],
     scopes_supported: [SCOPE],
-    service_documentation: `${origin}/admin/ai-agents`,
+    service_documentation: `${origin}/my-ai`,
   };
 }
 

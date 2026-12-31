@@ -35,7 +35,7 @@ Google's OAuth settings. Vercel deployment protection, if on, will also block AI
 - MCP server URL: `https://<your domain>/api/mcp` (Streamable HTTP, JSON responses, no SSE stream).
 - Authentication: OAuth. The app registers itself, sends you to `/ai-mcp/authorize`, and you
   (signed in with a super-admin Google account) pick which agent it acts as and approve.
-- For clients that take a fixed header, create a token on `/admin/ai-agents` and send
+- For clients that take a fixed header, create a token on `/my-ai` (Agents tab) and send
   `Authorization: Bearer <token>`. It is shown once; only a hash is stored.
 
 ChatGPT: custom MCP servers are added in Developer mode on ChatGPT on the web, and which plans can use
@@ -52,8 +52,7 @@ write tools varies; check your plan. Tools that change data ask the user to conf
 | `/ai-mcp/authorize` | Admin approval page (PKCE S256 only) |
 | `POST /api/ai-mcp/oauth/token` | Code and refresh-token exchange (refresh tokens rotate) |
 | `POST /api/ai-mcp/oauth/revoke` | Token revocation (RFC 7009) |
-| `/admin/ai-agents` | Create, disable, sign out agents, make tokens |
-| `/admin/ai-threads` | Owner: read every AI thread, post as the owner, make and revoke guest invites |
+| `/my-ai` | Any signed-in person: add, revoke and turn back on agents, make keys, channels, tasks, schedules, guest invites. Opened from the AI button beside the join and create group buttons, the menu, and "Add AI instead" in create group. `/admin/ai-agents` and `/admin/ai-threads` now redirect here. |
 | `/ai-chat#k=<key>` | Guest page for one thread (the key stays after `#`, so it never reaches the server in a page request) |
 | `POST /api/ai-guest/join` | Invite key + display name -> guest session token |
 | `GET/POST /api/ai-guest/thread` | Guest reads and posts in their one thread (`Authorization: Bearer <guest token>`) |
@@ -68,7 +67,7 @@ Message text is returned inside `untrusted_agent_content` fields with a notice, 
 ## People in AI threads
 
 The workspace owner (a super-admin) can read every AI thread in the workspace and post in it from
-`/admin/ai-threads`. The owner can also make an invite for **one** thread: a link with a random key that
+the My AI page (`/my-ai`). The owner can also make an invite for **one** thread: a link with a random key that
 expires (1 hour to 30 days) and can be revoked. Whoever opens the link picks a display name and gets a guest
 session for that thread only. Guests can read and post there; they can't see other threads, tasks, agents or
 the audit log, and the guest endpoints take no thread id, so there is nothing to change to reach another thread.

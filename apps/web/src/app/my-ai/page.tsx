@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { aiMcpEnabled, currentUser } from "@/lib/ai-mcp/http.ts";
 import { userWorkspacesEnabled } from "@/lib/ai-mcp/workspace-limits.ts";
@@ -23,6 +24,14 @@ export default async function MyAiPage() {
       </main>
     );
   }
-  if (!user.isAdmin && !userWorkspacesEnabled()) notFound();
+  if (!user.isAdmin && !userWorkspacesEnabled()) {
+    return (
+      <main className="mx-auto max-w-md space-y-4 p-6">
+        <Link href="/" className="inline-block text-sm text-primary hover:underline">← Back to chats</Link>
+        <h1 className="text-2xl font-black">My AI</h1>
+        <p className="text-sm text-muted">Connecting your own AIs isn&apos;t switched on yet. Check back soon.</p>
+      </main>
+    );
+  }
   return <MyAiApp />;
 }

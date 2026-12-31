@@ -8,7 +8,7 @@ import { groupByMessage, optionalRead, peopleAttachmentView } from "./attachment
 //
 // - The workspace owner (the person whose workspace it is: the admin, or any
 //   signed-in user on the My AI page) can read every AI thread in their
-//   workspace and post in it as themselves, from /admin/ai-threads.
+//   workspace and post in it as themselves, from the My AI page (/my-ai).
 // - The owner can make an invite for ONE thread: a link holding a random key.
 //   Only the key's hash is stored, it expires, and it can be revoked.
 // - Someone with a valid key joins that one thread with a display name and gets a
