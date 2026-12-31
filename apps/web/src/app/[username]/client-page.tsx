@@ -1,26 +1,15 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
+import Link from "next/link";
 import { toast } from "sonner";
 import { useSession, signIn } from "next-auth/react";
-import {
-  Heart,
-  MessageSquare,
-  Smile,
-  Flame,
-  Zap,
-  TrendingUp,
-  Send,
-  ShieldCheck,
-  Dices,
-  X,
-} from "lucide-react";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Check, Dices, EyeOff, Flame, Heart, MessageSquare, RotateCcw, Send, Smile, TrendingUp, X } from "lucide-react";
 import FingerprintJS from "@fingerprintjs/fingerprintjs";
-import Image from "next/image";
 import { AttachmentPreview } from "@/components/chat/attachment-preview";
 import { AttachmentPicker } from "@/components/chat/attachment-picker";
 import { CitySharing } from "@/components/chat/city-sharing";
+import { colorFor, initials } from "@/components/chat/sidebar";
 import type { SharedCity } from "@/lib/shared-city";
 
 interface UserInfo {
@@ -37,6 +26,8 @@ interface SuggestionCategory {
   icon: React.ReactNode;
   suggestions: string[];
 }
+
+const MAX_LENGTH = 10000;
 
 const CATEGORIES: SuggestionCategory[] = [
   {
@@ -171,43 +162,44 @@ const CATEGORIES: SuggestionCategory[] = [
   },
 ];
 
+
+// Some lines appear twice in the lists above; show each once.
+for (const c of CATEGORIES) c.suggestions = Array.from(new Set(c.suggestions));
 const ALL_SUGGESTIONS = CATEGORIES.flatMap((c) => c.suggestions);
 
-export default function ClientPage({
-  initialUserInfo,
-  username,
-}: {
-  initialUserInfo: UserInfo;
-  username: string;
-}) {
-  const { data: session, status } = useSession();
-  const [userInfo, setUserInfo] = useState<UserInfo>(initialUserInfo);
+export default function ClientPage({ initialUserInfo, username }: { initialUserInfo: UserInfo; username: string }) {
+  const { status } = useSession();
+  const userInfo = initialUserInfo;
   const [message, setMessage] = useState("");
   const [fileUrl, setFileUrl] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [sharedCity, setSharedCity] = useState<SharedCity | null>(null);
   const [isLocating, setIsLocating] = useState(false);
-  const [showRegPopup, setShowRegPopup] = useState(false);
   const [visitorId, setVisitorId] = useState<string | null>(null);
+  const [category, setCategory] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
+  const [showExtras, setShowExtras] = useState(false);
+
+  const handle = userInfo.username || username;
+  const shownName = userInfo.name || `@${handle}`;
 
   useEffect(() => {
-    const initFp = async () => {
+    (async () => {
       try {
         const fp = await FingerprintJS.load();
         const result = await fp.get();
         setVisitorId(result.visitorId);
-        // Set cookie so API can read it
+        // Set cookie so the API can read it
         document.cookie = `ipcosy-fingerprint=${result.visitorId}; path=/; max-age=31536000`;
       } catch (e) {
         console.error("Fingerprint error:", e);
       }
-    };
-    initFp();
+    })();
   }, []);
 
   useEffect(() => {
-    // Increment visit only
+    // Count the visit once
     if (initialUserInfo?.id) {
       fetch("/api/u/visit", {
         method: "POST",
@@ -217,203 +209,235 @@ export default function ClientPage({
     }
   }, [initialUserInfo]);
 
-  const handleSend = async () => {
-    if (isLocating || isSending) return;
-    if (!message.trim() && !fileUrl) return;
+  const canSend = (!!message.trim() || !!fileUrl) && !isSending && !isUploading && !isLocating;
 
+  const handleSend = async () => {
+    if (!canSend) return;
     if (status !== "authenticated" && !visitorId && !document.cookie.includes("ipcosy-fingerprint")) {
-      toast.error("Anonymous session not initialized. Please refresh the page and ensure cookies are enabled.");
+      toast.error("Your browser is still getting ready. Refresh the page and make sure cookies are on.");
       return;
     }
-
     setIsSending(true);
-
     try {
       const res = await fetch("/api/u/message", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          targetUserId: userInfo.id,
-          content: message,
-          fileUrl: fileUrl,
-          isAnonymous: true,
-          sharedCity,
-        }),
+        body: JSON.stringify({ targetUserId: userInfo.id, content: message, fileUrl, isAnonymous: true, sharedCity }),
       });
-
-      const data = await res.json();
-
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        toast.success("Message sent anonymously!");
         setMessage("");
         setFileUrl(null);
         setSharedCity(null);
-        if (status !== "authenticated") {
-          setShowRegPopup(true);
-        }
+        setCategory(null);
+        setSent(true);
+        window.scrollTo({ top: 0 });
       } else {
-        toast.error(data.details ? `${data.error}: ${data.details}` : (data.error || "Failed to send message."));
+        toast.error(data.details ? `${data.error}: ${data.details}` : data.error || "Couldn't send your message. Try again.");
       }
     } catch (e) {
       console.error(e);
-      toast.error("An error occurred while sending your message.");
+      toast.error("Couldn't reach IP~Cosy. Check your connection and try again.");
     } finally {
       setIsSending(false);
     }
   };
 
-  const handleRandomSuggestion = () => {
-    const random =
-      ALL_SUGGESTIONS[Math.floor(Math.random() * ALL_SUGGESTIONS.length)];
-    setMessage(random);
-    // toast.success("Random message selected!");
-  };
-
-  if (!userInfo)
-    return (
-      <div className="min-h-screen bg-background p-4 md:p-8 flex flex-col items-center">
-        <div className="w-full max-w-lg space-y-8">
-          <Skeleton className="h-48 w-full rounded-[2.5rem]" />
-          <Skeleton className="h-[250px] w-full rounded-[2rem]" />
-        </div>
-      </div>
-    );
+  const roll = () => setMessage(ALL_SUGGESTIONS[Math.floor(Math.random() * ALL_SUGGESTIONS.length)]);
+  const active = CATEGORIES.find((c) => c.id === category);
 
   return (
-    <div className="min-h-screen bg-background p-4 md:p-8 flex flex-col items-center">
-      <div className="w-full max-w-lg space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
-        {/* Header/User Card */}
-        <div className="bg-sidebar rounded-[2.5rem] p-8 shadow-xl text-center space-y-4 border border-border/50 relative overflow-hidden text-foreground">
-          <div className="absolute top-0 left-0 w-full h-2 bg-primary"></div>
-          <div className="h-24 w-24 rounded-full bg-gradient-to-br from-primary to-purple-600 mx-auto flex items-center justify-center text-white text-4xl font-bold shadow-lg overflow-hidden ring-4 ring-white dark:ring-[#17212b]">
-            {userInfo.image ? (
-              <Image
-                src={userInfo.image}
-                alt={userInfo.name || "User"}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              (userInfo.name || "??").substring(0, 2).toUpperCase()
-            )}
-          </div>
-          <div className="space-y-1">
-            <h1 className="text-2xl font-black">
-              Send a message to {userInfo.name}
-            </h1>
-            <p className="text-xs text-muted font-medium">@{username}</p>
-          </div>
-          <p className="text-sm text-muted-foreground leading-relaxed px-4">
-            Send without displaying your account name. Check your message and files for identifying details.
-          </p>
-        </div>
-
-        {/* Message Input Area */}
-        <div className="space-y-4">
-          <div className="relative">
-            <textarea
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder="Type your anonymous message here..."
-              className="w-full bg-sidebar border border-border/50 rounded-[2rem] p-6 pr-14 text-sm text-foreground placeholder:text-muted-foreground/50 min-h-[150px] focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all shadow-inner resize-none"
-            />
-            <button
-              onClick={handleRandomSuggestion}
-              className="absolute top-4 right-4 p-3 bg-primary/10 text-primary rounded-2xl hover:bg-primary/20 transition-all active:scale-95 group"
-              title="Roll for a random message"
-            >
-              <Dices className="w-5 h-5 group-hover:rotate-12 transition-transform" />
-            </button>
-            <div className="absolute bottom-4 right-6 text-[10px] text-muted font-bold uppercase tracking-widest opacity-40">
-              {message.length} Characters
-            </div>
-          </div>
-
-          {/* Image Preview */}
-          {fileUrl && (
-            <div className="relative w-full bg-sidebar rounded-[1.5rem] p-4 border border-primary/30">
-              <AttachmentPreview url={fileUrl} />
-              <button
-                aria-label="Remove attachment"
-                onClick={() => setFileUrl(null)}
-                className="absolute -top-2 -right-2 p-1 bg-red-500 text-white rounded-full hover:bg-red-600 transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          )}
-
-          <AttachmentPicker onUploaded={setFileUrl} onBusyChange={setIsUploading} disabled={!!fileUrl} />
-          <CitySharing value={sharedCity} onChange={setSharedCity} onBusyChange={setIsLocating} disabled={isSending} />
-
-          <button
-            onClick={handleSend}
-            disabled={(!message.trim() && !fileUrl) || isSending || isUploading || isLocating}
-            className="cursor-pointer w-full bg-primary text-white py-5 rounded-[1.5rem] font-black text-sm shadow-xl hover:opacity-90 active:scale-[0.98] transition-all disabled:opacity-50 flex items-center justify-center gap-3"
-          >
-            {isSending ? (
-              <span className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-            ) : (
-              <>
-                <Send className="w-5 h-5" />
-                <span>Send Anonymously</span>
-              </>
-            )}
-          </button>
-        </div>
-
-        {/* Footer */}
-        <div className="text-center space-y-2 pb-8">
-          <p className="text-[10px] text-muted font-bold uppercase tracking-[0.2em]">
-            Powered by IP~Tec
-          </p>
-          <p className="text-[10px] text-muted-foreground italic flex items-center justify-center gap-1">
-            <ShieldCheck className="w-3 h-3" /> Anonymous mode is on. Check attachments before sending.
-          </p>
-        </div>
+    <div className="min-h-[100dvh] bg-background text-foreground">
+      {/* Top bar */}
+      <div className="mx-auto flex w-full max-w-lg items-center justify-between px-4 py-3">
+        <Link href="/" className="flex items-center gap-2 font-bold">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.png" alt="" className="h-7 w-7 object-contain" />
+          IP~Cosy
+        </Link>
+        {status !== "authenticated" && (
+          <Link href="/" className="rounded-full bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-ink)]">
+            Get your own link
+          </Link>
+        )}
       </div>
 
-      {/* Registration Popup */}
-      {showRegPopup && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-sidebar w-full max-w-sm rounded-[2.5rem] border border-border p-10 shadow-2xl space-y-8 animate-in zoom-in duration-300 text-foreground">
-            <div className="text-center space-y-4">
-              <div className="w-20 h-20 bg-primary/10 rounded-full flex items-center justify-center mx-auto transition-transform hover:scale-110">
-                <Zap className="w-10 h-10 text-primary fill-primary" />
-              </div>
-              <div className="space-y-2">
-                <h2 className="text-2xl font-black italic">
-                  Wait! Don&apos;t leave yet
-                </h2>
-                <p className="text-sm text-muted-foreground leading-relaxed h-12">
-                  Register now so you can see when {userInfo.name} replies to
-                  your message!
-                </p>
-              </div>
-            </div>
-            <div className="space-y-3">
-              <button
-                onClick={() => signIn("google")}
-                className="cursor-pointer w-full flex items-center justify-center gap-4 bg-foreground text-background font-bold py-5 rounded-[1.5rem] hover:opacity-90 active:scale-[0.98] transition-all shadow-xl group"
-              >
-                <div className="bg-white p-1 rounded-full">
-                  <Image
-                    src="https://www.google.com/favicon.ico"
-                    className="w-4 h-4"
-                    alt="Google"
-                  />
-                </div>
-                Continue with Google
-              </button>
-              <button
-                onClick={() => setShowRegPopup(false)}
-                className="cursor-pointer w-full py-4 text-xs font-bold text-muted hover:bg-black/5 dark:hover:bg-white/5 rounded-2xl transition-colors"
-              >
-                Maybe later
-              </button>
-            </div>
+      <div className="mx-auto w-full max-w-lg space-y-3 px-3 pb-[calc(24px+env(safe-area-inset-bottom))]">
+        {/* Who you're writing to */}
+        <section className="flex items-center gap-3 rounded-3xl bg-sidebar p-4 shadow-sm">
+          <div
+            className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full text-lg font-bold text-white"
+            style={{ backgroundColor: colorFor(handle) }}
+          >
+            {userInfo.image ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={userInfo.image} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+            ) : (
+              initials(userInfo.name || handle)
+            )}
           </div>
-        </div>
-      )}
+          <div className="min-w-0">
+            <h1 className="truncate text-lg font-bold">Message {shownName}</h1>
+            <p className="flex items-center gap-1 text-xs text-muted">
+              <EyeOff className="h-3.5 w-3.5" /> They won&apos;t see your name
+            </p>
+          </div>
+        </section>
+
+        {sent ? (
+          /* Sent */
+          <section className="rounded-3xl bg-sidebar p-6 text-center shadow-sm">
+            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-green-500/15 text-green-500">
+              <Check className="h-7 w-7" />
+            </div>
+            <h2 className="text-lg font-bold">Message sent</h2>
+            <p className="mt-1 text-sm text-muted">{shownName} got your message without your name on it.</p>
+            <div className="mt-5 space-y-2">
+              {status !== "authenticated" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => signIn("google")}
+                    className="flex w-full cursor-pointer items-center justify-center gap-3 rounded-2xl bg-foreground py-3 text-sm font-bold text-background"
+                  >
+                    <span className="rounded-full bg-white p-0.5">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src="https://www.google.com/favicon.ico" alt="" className="h-4 w-4" />
+                    </span>
+                    Sign in to see if they reply
+                  </button>
+                  <p className="text-xs text-muted">You stay anonymous to them. Signing in also gets you your own link.</p>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setSent(false)}
+                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl py-3 text-sm font-semibold text-[var(--accent-ink)] hover:bg-foreground/5"
+              >
+                <RotateCcw className="h-4 w-4" /> Send another
+              </button>
+            </div>
+          </section>
+        ) : (
+          <>
+            {/* Composer */}
+            <section className="rounded-3xl bg-sidebar p-3 shadow-sm">
+              <div className="relative">
+                <textarea
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value.slice(0, MAX_LENGTH))}
+                  placeholder="Write your message…"
+                  aria-label={`Message to ${shownName}`}
+                  rows={5}
+                  className="min-h-[140px] w-full resize-none rounded-2xl border border-border bg-background p-4 pr-12 text-[15px] placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-[var(--accent-soft)]"
+                />
+                <button
+                  type="button"
+                  onClick={roll}
+                  title="Random message"
+                  aria-label="Fill in a random message"
+                  className="absolute right-2 top-2 cursor-pointer rounded-xl p-2 text-[var(--accent-ink)] hover:bg-foreground/5"
+                >
+                  <Dices className="h-5 w-5" />
+                </button>
+                {message.length > MAX_LENGTH - 500 && (
+                  <span className="absolute bottom-3 right-4 text-[11px] text-muted">
+                    {message.length.toLocaleString()} / {MAX_LENGTH.toLocaleString()}
+                  </span>
+                )}
+              </div>
+
+              {/* Ideas */}
+              <p className="mb-1.5 mt-3 px-1 text-xs font-semibold text-muted">Need an idea?</p>
+              <div className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3 pb-1">
+                {CATEGORIES.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setCategory(category === c.id ? null : c.id)}
+                    aria-pressed={category === c.id}
+                    className={`flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      category === c.id ? "border-transparent bg-primary text-white" : "border-border hover:bg-foreground/5"
+                    }`}
+                  >
+                    {c.icon}
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+              {active && (
+                <div className="mt-2 max-h-56 space-y-1 overflow-y-auto">
+                  {active.suggestions.map((line) => (
+                    <button
+                      key={line}
+                      type="button"
+                      onClick={() => setMessage(line)}
+                      className="w-full cursor-pointer rounded-xl px-3 py-2 text-left text-sm hover:bg-foreground/5"
+                    >
+                      {line}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* File and city */}
+            <section className="rounded-3xl bg-sidebar p-3 shadow-sm">
+              {fileUrl ? (
+                <div className="relative">
+                  <AttachmentPreview url={fileUrl} />
+                  <button
+                    type="button"
+                    aria-label="Remove attachment"
+                    onClick={() => setFileUrl(null)}
+                    className="absolute right-2 top-2 rounded-full border border-border bg-sidebar p-1 shadow"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : (
+                <AttachmentPicker onUploaded={setFileUrl} onBusyChange={setIsUploading} disabled={!!fileUrl} />
+              )}
+              <button
+                type="button"
+                onClick={() => setShowExtras(!showExtras)}
+                aria-expanded={showExtras}
+                className="mt-2 w-full px-1 text-left text-xs font-medium text-muted underline-offset-2 hover:underline"
+              >
+                {showExtras ? "Hide city sharing" : sharedCity ? `City sharing on: ${sharedCity.city}` : "Share your city (optional)"}
+              </button>
+              {showExtras && (
+                <div className="pt-1">
+                  <CitySharing value={sharedCity} onChange={setSharedCity} onBusyChange={setIsLocating} disabled={isSending} />
+                </div>
+              )}
+              <p className="mt-2 px-1 text-xs text-muted">Files can carry names or other details. Check them before you send.</p>
+            </section>
+
+            {/* Send */}
+            <div className="sticky bottom-0 -mx-3 bg-gradient-to-t from-background via-background to-transparent px-3 pb-[calc(8px+env(safe-area-inset-bottom))] pt-3">
+              <button
+                type="button"
+                onClick={handleSend}
+                disabled={!canSend}
+                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-primary py-4 text-sm font-bold text-white shadow-lg transition-opacity hover:opacity-90 active:scale-[0.99] disabled:cursor-default disabled:opacity-50"
+              >
+                {isSending ? (
+                  <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+                ) : (
+                  <>
+                    <Send className="h-5 w-5" /> Send without my name
+                  </>
+                )}
+              </button>
+            </div>
+          </>
+        )}
+
+        <p className="pt-2 text-center text-[11px] text-muted">
+          Powered by IP~Tec · Messages aren&apos;t end-to-end encrypted
+        </p>
+      </div>
     </div>
   );
 }
