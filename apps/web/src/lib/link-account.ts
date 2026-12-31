@@ -42,7 +42,7 @@ export async function linkAnonymousAccount(
       },
     });
 
-    if (!anonymousUser) {
+    if (!anonymousUser || anonymousUser.email) {
       console.log("No anonymous user found with fingerprint:", fingerprint);
       return;
     }

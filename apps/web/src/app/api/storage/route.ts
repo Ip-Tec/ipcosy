@@ -4,6 +4,7 @@ import { requireStorageConfig, storageEnabled, validateUpload } from "@/lib/stor
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@ipcosy/db";
+import { guestKeyFrom } from "@/lib/guest";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,8 +31,7 @@ export async function POST(req: NextRequest) {
   try {
     requireStorageConfig();
     const session = await getServerSession(authOptions);
-    const fingerprint = req.cookies.get("ipcosy-fingerprint")?.value;
-    if (!session?.user && (!fingerprint || !/^[a-zA-Z0-9_-]{8,128}$/.test(fingerprint))) {
+    if (!session?.user && !guestKeyFrom(req)) {
       return NextResponse.json({ error: "Please refresh to initialize your anonymous session" }, { status: 401 });
     }
     let isPremium = false;

@@ -77,7 +77,7 @@ export function createPrismaStore(prisma: PrismaClient): AiStore {
       const row = await prisma.aiOAuthClient.findUnique({ where: { id } });
       return row ? toClient(row) : null;
     },
-    countClientsSince: (since) => prisma.aiOAuthClient.count({ where: { createdAt: { gt: since } } }),
+    countClientsSince: (since, registrantIpHash) => prisma.aiOAuthClient.count({ where: { createdAt: { gt: since }, ...(registrantIpHash ? { registrantIpHash } : {}) } }),
     createCode: (data) => prisma.aiOAuthCode.create({ data }),
     async consumeCode(codeHash, at) {
       const r = await prisma.aiOAuthCode.updateMany({ where: { codeHash, usedAt: null }, data: { usedAt: at } });
@@ -328,6 +328,7 @@ export function createPrismaStore(prisma: PrismaClient): AiStore {
     },
     hasAccessFromClient: async (agentId, clientKey) => (await prisma.aiAccessLog.findFirst({ where: { agentId, clientKey }, select: { id: true } })) !== null,
     hasAnyAccess: async (agentId) => (await prisma.aiAccessLog.findFirst({ where: { agentId }, select: { id: true } })) !== null,
+    countAccessSince: (agentId, since) => prisma.aiAccessLog.count({ where: { agentId, createdAt: { gt: since } } }),
     listAccess: (ownerUserId, limit) => prisma.aiAccessLog.findMany({ where: { ownerUserId }, orderBy: { createdAt: "desc" }, take: limit }),
   };
 }

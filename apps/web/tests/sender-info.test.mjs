@@ -29,7 +29,7 @@ function sendRoute({premium=false,banned=false,member=true,blocked=false,session
   const chat={id:'private-chat',participants:member?[{userId:user.id}]:[]};
   const prisma={user:{findUnique:async()=>user},chat:{findUnique:async()=>chat,update:async()=>{}},chatBlock:{findUnique:async()=>blocked?{}:null},message:{count:async()=>limit,create:async({data})=>{writes.push(data);return {...message,...data,user};}}};
   prisma.$transaction=async fn=>fn(prisma);
-  const api=load('../src/app/api/messages/send/route.ts',{console,validateSharedCity,authOptions:{},getServerSession:async()=>session?{user:{id:user.id}}:null,prisma,messageView,notifyNewMessage:async()=>{},captureMessageMetadata:async(sharedCity)=>({deviceType:'Mobile',deviceOS:'Android',browser:'Chrome',city:sharedCity?.city||'Lagos',country:sharedCity?.country||'NG'}),NextResponse:{json:(body,options={})=>({body,status:options.status||200})}},['POST']);
+  const api=load('../src/app/api/messages/send/route.ts',{console,validateSharedCity,findGuest:async()=>null,findOrCreateGuest:async()=>null,authOptions:{},getServerSession:async()=>session?{user:{id:user.id}}:null,prisma,messageView,notifyNewMessage:async()=>{},captureMessageMetadata:async(sharedCity)=>({deviceType:'Mobile',deviceOS:'Android',browser:'Chrome',city:sharedCity?.city||'Lagos',country:sharedCity?.country||'NG'}),NextResponse:{json:(body,options={})=>({body,status:options.status||200})}},['POST']);
   const request=(extra={},origin='https://ipcosy.vercel.app')=>({headers:{get:()=>origin},nextUrl:{origin:'https://ipcosy.vercel.app'},cookies:{get:()=>undefined},json:async()=>({chatId:'private-chat',text:'test',isAnonymous:true,...extra})});
   return {...api,writes,request};
 }

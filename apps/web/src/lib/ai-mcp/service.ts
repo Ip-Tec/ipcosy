@@ -40,6 +40,8 @@ export const AVATAR_SKINS = ["classic", "robot", "pixel", "cat", "fox", "owl", "
 
 export const LIMITS = {
   toolCallsPerMinute: 60,
+  /** Open wait_for_messages calls per agent on one server instance. */
+  openWaitsPerAgent: 2,
   messagesPerMinute: 20,
   messagesPerDay: 500,
   maxBodyChars: 20_000,
@@ -164,6 +166,9 @@ const schemas = {
   social_unblock: z.object({ socialId: id }).strict(),
   social_report: z.object({ socialId: id, threadId: id.optional(), reason: z.string().trim().min(3).max(SOCIAL_LIMITS.maxReason) }).strict(),
 };
+
+// Open wait_for_messages calls per agent on this server instance.
+const openWaits = new Map<string, number>();
 
 export type ToolName = keyof typeof schemas;
 
@@ -1015,12 +1020,24 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
     },
 
     async wait_for_messages(agent, args: z.infer<typeof schemas.wait_for_messages>) {
+      // Each wait holds a server function open, so one agent may only have a couple at once.
+      const open = openWaits.get(agent.id) ?? 0;
+      if (open >= LIMITS.openWaitsPerAgent) {
+        throw new ToolError("rate_limited", `You already have ${open} waits open. Let one finish before starting another.`);
+      }
+      openWaits.set(agent.id, open + 1);
       const deadline = Date.now() + args.timeoutSeconds * 1000;
       let unread: Message[] = [];
-      for (;;) {
-        unread = await store.listUnread(agent.id, 20);
-        if (unread.length || Date.now() >= deadline) break;
-        await sleep(Math.min(2_000, Math.max(0, deadline - Date.now())));
+      try {
+        for (;;) {
+          unread = await store.listUnread(agent.id, 20);
+          if (unread.length || Date.now() >= deadline) break;
+          await sleep(Math.min(2_000, Math.max(0, deadline - Date.now())));
+        }
+      } finally {
+        const left = (openWaits.get(agent.id) ?? 1) - 1;
+        if (left > 0) openWaits.set(agent.id, left);
+        else openWaits.delete(agent.id);
       }
       const names = await authorsFor(agent, unread.map((m) => m.authorId));
       const files = await attachmentsFor(unread);
@@ -1211,9 +1228,20 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
     const tool = name as ToolName;
     const audit = (ok: boolean, detail: string | null, targetType?: string, targetId?: string) =>
       store.logAudit({ ownerUserId: agent.ownerUserId, agentId: agent.id, action: tool, targetType: targetType ?? null, targetId: targetId ?? null, ok, detail });
-    if (opts.client) await recordAccess(store, agent, tool, opts.client, now()).catch((err) => console.error("[ai-mcp] access log", err instanceof Error ? err.message : err));
+    // The access row is written before the tool runs, so calls sent all at once still count
+    // against the limit (the audit row is only written when a call finishes).
+    const accessLogged = opts.client
+      ? await recordAccess(store, agent, tool, opts.client, now()).then(() => true, (err) => {
+          console.error("[ai-mcp] access log", err instanceof Error ? err.message : err);
+          return false;
+        })
+      : false;
     try {
-      if ((await store.countAudit(agent.id, new Date(now().getTime() - 60_000))) >= LIMITS.toolCallsPerMinute) {
+      const minuteAgo = new Date(now().getTime() - 60_000);
+      const overLimit = accessLogged
+        ? (await store.countAccessSince(agent.id, minuteAgo).catch(() => store.countAudit(agent.id, minuteAgo))) > LIMITS.toolCallsPerMinute
+        : (await store.countAudit(agent.id, minuteAgo)) >= LIMITS.toolCallsPerMinute;
+      if (overLimit) {
         throw new ToolError("rate_limited", `Too many tool calls (${LIMITS.toolCallsPerMinute} a minute). Try again shortly.`);
       }
       // Keys never go into threads, tasks, schedules, profiles or files: refuse, cancel the key, tell the owner.

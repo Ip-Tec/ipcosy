@@ -3,6 +3,7 @@ import { UploadThingError } from "uploadthing/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@ipcosy/db";
+import { findGuest, guestKeyFrom } from "@/lib/guest";
 
 const f = createUploadthing();
 
@@ -14,10 +15,8 @@ async function uploader(req: Request) {
     if (!user || user.isBanned) throw new UploadThingError("Forbidden");
     return { uploadedBy: session.user.id };
   }
-  const cookie = req.headers.get("cookie") || "";
-  const fingerprint = cookie.split(";").map((c) => c.trim()).find((c) => c.startsWith("ipcosy-fingerprint="))?.slice("ipcosy-fingerprint=".length);
-  if (!fingerprint || !/^[a-zA-Z0-9_-]{8,128}$/.test(fingerprint)) throw new UploadThingError("Please refresh to start your anonymous session");
-  const guest = await prisma.user.findUnique({ where: { fingerprint }, select: { isBanned: true } });
+  if (!guestKeyFrom(req)) throw new UploadThingError("Please refresh to start your anonymous session");
+  const guest = await findGuest(req);
   if (guest?.isBanned) throw new UploadThingError("Forbidden");
   return { uploadedBy: "anonymous" };
 }

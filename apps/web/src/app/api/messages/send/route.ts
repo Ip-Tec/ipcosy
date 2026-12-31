@@ -6,6 +6,7 @@ import { captureMessageMetadata } from "@/lib/metadata";
 import { messageView } from "@/lib/message-view";
 import { notifyNewMessage } from "@/lib/notifications";
 import { validateSharedCity } from "@/lib/shared-city";
+import { findGuest, findOrCreateGuest } from "@/lib/guest";
 
 export async function POST(req: NextRequest) {
   if (req.headers.get("origin") !== req.nextUrl.origin) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -22,11 +23,10 @@ export async function POST(req: NextRequest) {
   }
   try {
     const session = await getServerSession(authOptions);
-    const fingerprint = req.cookies.get("ipcosy-fingerprint")?.value;
-    let user = session?.user?.id ? await prisma.user.findUnique({ where: { id: session.user.id } }) :
-      fingerprint && /^[a-zA-Z0-9_-]{8,128}$/.test(fingerprint) ? await prisma.user.findUnique({ where: { fingerprint } }) : null;
-    if (!user && !session?.user?.id && fingerprint && /^[a-zA-Z0-9_-]{8,128}$/.test(fingerprint) && body.chatId === "mvp-lobby") {
-      user = await prisma.user.upsert({ where: { fingerprint }, update: {}, create: { fingerprint, name: "Guest" } });
+    // Guests are found only by their signed, server-issued cookie (see /api/guest/session).
+    let user = session?.user?.id ? await prisma.user.findUnique({ where: { id: session.user.id } }) : await findGuest(req);
+    if (!user && !session?.user?.id && body.chatId === "mvp-lobby") {
+      user = await findOrCreateGuest(req);
     }
     if (!user) return NextResponse.json({ error: "Please sign in or refresh your anonymous session" }, { status: 401 });
     if (user.isBanned) return NextResponse.json({ error: "Forbidden" }, { status: 403 });

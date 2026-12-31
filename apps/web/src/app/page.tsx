@@ -6,6 +6,7 @@ import { useTheme } from "next-themes";
 import { useState, useEffect, useRef, Suspense } from "react";
 import { IpSocket } from "@ipcosy/ip-socket";
 import FingerprintJS from "@fingerprintjs/fingerprintjs";
+import { ensureGuestSession } from "@/lib/guest-client";
 import { useSession, signIn } from "next-auth/react";
 import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
@@ -144,6 +145,10 @@ function HomeContent() {
         try {
           const fp = await FingerprintJS.load();
           const result = await fp.get();
+          // The old fingerprint cookie is only used once, to move an existing guest
+          // over to a server-issued guest id.
+          document.cookie = `ipcosy-fingerprint=${result.visitorId}; path=/; max-age=31536000`;
+          await ensureGuestSession();
           setVisitorId(result.visitorId);
         } catch (e) {
           console.error(e);

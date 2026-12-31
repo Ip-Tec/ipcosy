@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { useSession, signIn } from "next-auth/react";
 import { Check, Dices, EyeOff, Flame, Heart, MessageSquare, RotateCcw, Send, Smile, TrendingUp, X } from "lucide-react";
 import FingerprintJS from "@fingerprintjs/fingerprintjs";
+import { ensureGuestSession } from "@/lib/guest-client";
 import { AttachmentPreview } from "@/components/chat/attachment-preview";
 import { AttachmentPicker } from "@/components/chat/attachment-picker";
 import { CitySharing } from "@/components/chat/city-sharing";
@@ -189,9 +190,11 @@ export default function ClientPage({ initialUserInfo, username }: { initialUserI
       try {
         const fp = await FingerprintJS.load();
         const result = await fp.get();
-        setVisitorId(result.visitorId);
-        // Set cookie so the API can read it
+        // The old fingerprint cookie is only used once, to move an existing guest
+        // over to a server-issued guest id.
         document.cookie = `ipcosy-fingerprint=${result.visitorId}; path=/; max-age=31536000`;
+        await ensureGuestSession();
+        setVisitorId(result.visitorId);
       } catch (e) {
         console.error("Fingerprint error:", e);
       }

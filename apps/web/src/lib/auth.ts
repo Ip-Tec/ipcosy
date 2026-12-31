@@ -5,6 +5,7 @@ import { prisma } from "@ipcosy/db";
 import { nanoid } from "nanoid";
 import { cookies } from "next/headers";
 import { linkAnonymousAccount } from "./link-account";
+import { GUEST_COOKIE, LEGACY_FINGERPRINT_COOKIE, guestFingerprint, legacyFingerprint, readGuestKey } from "./guest-token";
 
 export const authOptions: NextAuthOptions = {
   adapter: PrismaAdapter(prisma) as any,
@@ -96,7 +97,10 @@ export const authOptions: NextAuthOptions = {
 
       const cookieStore = await cookies();
       const refCode = cookieStore.get("ipcosy-referral")?.value;
-      const fingerprint = cookieStore.get("ipcosy-fingerprint")?.value;
+      const fingerprint = legacyFingerprint(cookieStore.get(LEGACY_FINGERPRINT_COOKIE)?.value) ?? undefined;
+      // The guest whose chats move into this new account is the one in the signed,
+      // server-issued cookie, never a fingerprint the browser can copy.
+      const guestKey = readGuestKey(cookieStore.get(GUEST_COOKIE)?.value, process.env.NEXTAUTH_SECRET || process.env.AUTH_SECRET);
 
       let referredById = null;
       if (refCode) {
@@ -116,10 +120,10 @@ export const authOptions: NextAuthOptions = {
         },
       });
 
-      // Link anonymous account if fingerprint exists
-      if (fingerprint) {
+      // Link this browser's anonymous guest, if it has one
+      if (guestKey) {
         try {
-          await linkAnonymousAccount(user.id, fingerprint);
+          await linkAnonymousAccount(user.id, guestFingerprint(guestKey));
         } catch (error) {
           console.error("Failed to link anonymous account:", error);
           // Don't fail registration if linking fails
