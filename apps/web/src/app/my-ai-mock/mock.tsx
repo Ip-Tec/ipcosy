@@ -63,6 +63,14 @@ export function MockMyAi() {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     setReady(true);
+    // ?theme=dark shows the app's dark theme, the way the theme switch in Settings sets it.
+    const theme = new URLSearchParams(location.search).get("theme");
+    if (theme === "dark" || theme === "light") {
+      localStorage.setItem("theme", theme);
+      const apply = () => document.documentElement.setAttribute("data-theme", theme);
+      apply();
+      setTimeout(apply, 300);
+    }
     if (new URLSearchParams(location.search).get("open")) {
       const t = setInterval(() => {
         const b = Array.from(document.querySelectorAll("button")).find((x) => x.textContent?.includes("How to handle website leads"));
