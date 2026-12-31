@@ -29,7 +29,7 @@ export function DeleteMessageModal({
           </div>
           <button
             onClick={onCancel}
-            className="p-1 hover:bg-black/5 dark:hover:bg-white/5 rounded-full transition-colors"
+            className="p-1 hover:bg-foreground/5 rounded-full transition-colors"
           >
             <X className="w-5 h-5 text-muted-foreground" />
           </button>
@@ -43,7 +43,7 @@ export function DeleteMessageModal({
         <div className="flex gap-3">
           <button
             onClick={onCancel}
-            className="flex-1 px-4 py-2.5 bg-sidebar hover:bg-black/5 dark:hover:bg-white/5 text-foreground font-medium rounded-xl transition-colors"
+            className="flex-1 px-4 py-2.5 bg-sidebar hover:bg-foreground/5 text-foreground font-medium rounded-xl transition-colors"
           >
             Cancel
           </button>

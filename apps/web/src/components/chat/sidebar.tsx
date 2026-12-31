@@ -4,14 +4,23 @@ import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import {
-  CopyIcon,
-  Users,
-  MessageCircle,
-  LogOut,
+  Bot,
   ChevronDown,
   ChevronRight,
+  Copy,
   Ghost,
-  Bot,
+  KeyRound,
+  LogOut,
+  Menu,
+  MessageCircle,
+  Plus,
+  Search,
+  Settings,
+  Shield,
+  User,
+  UserPlus,
+  Users,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { signOut } from "next-auth/react";
@@ -32,6 +41,32 @@ interface SidebarProps {
   isPremium: boolean;
 }
 
+// Same colours as My AI, so a name keeps its colour everywhere.
+const PALETTE = ["#3390ec", "#e17076", "#7bc862", "#e5a64e", "#65aadd", "#a695e7", "#ee7aae", "#6ec9cb"];
+export function colorFor(name: string) {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return PALETTE[h % PALETTE.length];
+}
+export const ANON_COLOR = "#7c5cd6";
+
+export function initials(name: string) {
+  const parts = (name || "?").trim().split(/\s+/);
+  return ((parts[0]?.[0] || "?") + (parts[1]?.[0] || parts[0]?.[1] || "")).toUpperCase();
+}
+
+function publicLink(user: any, session: any) {
+  const name = (user?.username || session?.user?.name || "").toLowerCase().replace(/\s+/g, "");
+  return `${window.location.origin}/${name}`;
+}
+
+function copy(text: string, done: string) {
+  navigator.clipboard.writeText(text).then(
+    () => toast.success(done),
+    () => toast.error("Couldn't copy. Long-press the link to copy it."),
+  );
+}
+
 export function Sidebar({
   isMenuOpen,
   setIsMenuOpen,
@@ -48,399 +83,227 @@ export function Sidebar({
 }: SidebarProps) {
   const [activeTab, setActiveTab] = useState<"groups" | "chats">("chats");
   const [isAnonExpanded, setIsAnonExpanded] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [showNew, setShowNew] = useState(false);
+
+  const q = query.trim().toLowerCase();
+  const matches = (c: any) => !q || `${c.name || ""} ${c.message || ""}`.toLowerCase().includes(q);
 
   const groupChats = chats.filter((c) => c.isGroup);
   const dmChats = chats.filter((c) => !c.isGroup);
-
   const regularDms = dmChats.filter((c) => (c as any).type !== "ANONYMOUS");
   const anonymousDms = dmChats.filter((c) => (c as any).type === "ANONYMOUS");
 
-  // On Mobile, we might want to keep activeTab simple, but for logic:
-  const displayChats = activeTab === "groups" ? groupChats : regularDms;
-  const totalAnonUnread = anonymousDms.reduce(
-    (acc, c) => acc + (c.unread || 0),
-    0,
-  );
+  const displayChats = (activeTab === "groups" ? groupChats : regularDms).filter(matches);
+  const shownAnon = anonymousDms.filter(matches);
+  const unread = (list: any[]) => list.reduce((acc, c) => acc + (c.unread || 0), 0);
+  const totalAnonUnread = unread(anonymousDms);
+  const isAdmin = !!user?.isAdmin || (!!user?.email && SUPER_ADMIN_EMAILS.includes(user.email));
+  const signedIn = status === "authenticated";
 
   return (
     <>
-      {/* Sidebar Menu Drawer */}
+      {/* Menu drawer */}
       <div
         className={`fixed inset-0 z-50 transition-all duration-300 ${isMenuOpen ? "visible opacity-100" : "invisible opacity-0"}`}
       >
+        <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setIsMenuOpen(false)} />
         <div
-          className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-          onClick={() => setIsMenuOpen(false)}
-        />
-        <div
-          className={`absolute top-0 left-0 h-full w-[280px] bg-sidebar border-r border-border transition-transform duration-300 shadow-2xl ${isMenuOpen ? "translate-x-0" : "-translate-x-full"}`}
+          className={`absolute top-0 left-0 flex h-full w-[min(300px,85vw)] flex-col border-r border-border bg-sidebar shadow-2xl transition-transform duration-300 ${isMenuOpen ? "translate-x-0" : "-translate-x-full"}`}
         >
-          <div className="p-6 bg-primary text-white space-y-4">
-            <div className="h-16 w-16 rounded-full bg-white/20 flex items-center justify-center text-2xl font-bold border-2 border-white/30 shadow-inner overflow-hidden">
+          <div className="flex items-center gap-3 border-b border-border p-5">
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary text-lg font-bold text-white">
               {user?.image ? (
-                <Image
-                  src={user.image}
-                  alt="Avatar"
-                  width={64}
-                  height={64}
-                  className="w-full h-full object-cover"
-                />
+                <Image src={user.image} alt="" width={56} height={56} className="h-full w-full object-cover" />
               ) : (
-                user?.username?.substring(0, 2).toUpperCase() || "IP"
+                initials(user?.username || "IP")
               )}
             </div>
-            <div>
-              <p className="font-bold text-lg">
-                {user?.username || "Anonymous"}
-              </p>
-              <p className="text-xs text-white/70">Anonymous Identity</p>
+            <div className="min-w-0">
+              <p className="truncate font-bold">{user?.username || "Anonymous"}</p>
+              <p className="text-xs text-muted">{isPremium ? "Premium" : "Free plan"}</p>
             </div>
           </div>
-          <nav className="p-2 space-y-1">
-            <Link
-              href="/profile"
-              className="flex items-center gap-4 p-3 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition-colors group"
-            >
-              <span className="text-xl group-hover:scale-110 transition-transform">
-                👤
-              </span>
-              <span className="font-medium">My Profile</span>
-            </Link>
-            <Link
-              href="/my-ai"
-              className="flex items-center gap-4 p-3 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition-colors group"
-            >
-              <Bot className="w-5 h-5 text-primary group-hover:scale-110 transition-transform" />
-              <span className="font-medium">My AI</span>
-            </Link>
-            {user?.isAdmin && (
-              <Link
-                href="/admin"
-                className="flex items-center gap-4 p-3 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition-colors group"
-              >
-                <span className="text-xl group-hover:scale-110 transition-transform">
-                  🛡️
-                </span>
-                <span className="font-medium">Admin Panel</span>
-              </Link>
+          <nav className="flex-1 overflow-y-auto p-2">
+            <MenuLink href="/profile" icon={<User className="h-5 w-5" />} label="My profile" />
+            <MenuLink href="/my-ai" icon={<Bot className="h-5 w-5" />} label="My AI" />
+            <MenuLink href="/settings" icon={<Settings className="h-5 w-5" />} label="Settings" />
+            {isAdmin && <MenuLink href="/admin" icon={<Shield className="h-5 w-5" />} label="Admin panel" />}
+            <div className="mx-2 my-2 h-px bg-border" />
+            {signedIn && (
+              <>
+                <MenuCopy
+                  title="My public link"
+                  detail={publicLink(user, session)}
+                  onClick={() => copy(publicLink(user, session), "Public link copied")}
+                />
+                <MenuCopy
+                  title="Invite friends"
+                  detail={`${window.location.origin}/?r=${user?.referralCode || ""}`}
+                  onClick={() => copy(`${window.location.origin}?r=${user?.referralCode || ""}`, "Invite link copied")}
+                />
+              </>
             )}
-            <Link
-              href="/settings"
-              className="flex items-center gap-4 p-3 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition-colors group"
-            >
-              <span className="text-xl group-hover:scale-110 transition-transform">
-                ⚙️
-              </span>
-              <span className="font-medium">Settings</span>
-            </Link>
-            {user?.email && SUPER_ADMIN_EMAILS.includes(user.email) && (
-              <Link
-                href="/admin"
-                className="flex items-center gap-4 p-3 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition-colors group"
-              >
-                <span className="text-xl group-hover:scale-110 transition-transform">
-                  🛡️
-                </span>
-                <span className="font-medium">Admin Panel</span>
-              </Link>
-            )}
-            <div className="h-px bg-border my-2 mx-2" />
-            <button
-              onClick={() => {
-                const link = `${window.location.origin}/${(user?.username || session?.user?.name || "").toLowerCase().replace(/\s+/g, "")}`;
-                navigator.clipboard.writeText(link);
-                toast.success("Public link copied!");
-              }}
-              className="cursor-pointer w-full flex items-center justify-between gap-4 p-3 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition-colors group text-left"
-            >
-              <span className="font-medium">
-                <p>My Public Link</p>
-                <p className="text-xs text-muted">
-                  {window.location.origin}/
-                  {(user?.username || session?.user?.name || "")
-                    .toLowerCase()
-                    .replace(/\s+/g, "")}
-                </p>
-              </span>
-              <span className="text-xl group-hover:scale-110 transition-transform">
-                <CopyIcon className="w-5 h-5" />
-              </span>
-            </button>
-            <button
-              onClick={() => {
-                navigator.clipboard.writeText(
-                  window.location.origin + "?r=" + (user?.referralCode || ""),
-                );
-                toast.success("Invite link copied!");
-              }}
-              className="cursor-pointer w-full flex items-center justify-between gap-4 p-3 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition-colors group text-left"
-            >
-              <span className="font-medium">
-                <p>Invite Friends</p>
-                <p className="text-xs text-muted">
-                  {window.location.origin}/?r={user?.referralCode}
-                </p>
-              </span>
-              <span className="text-xl group-hover:scale-110 transition-transform">
-                <CopyIcon className="w-5 h-5" />
-              </span>
-            </button>
           </nav>
-
-          {/* Logout at bottom */}
-          <div className="absolute bottom-16 left-0 w-full px-2">
-            <div className="h-px bg-border my-2 mx-2" />
+          <div className="border-t border-border p-2">
             <button
+              type="button"
               onClick={() => signOut()}
-              className="cursor-pointer w-full flex items-center gap-4 p-3 rounded-xl hover:bg-red-500/10 text-red-500 transition-colors group"
+              className="flex w-full cursor-pointer items-center gap-4 rounded-xl p-3 text-red-500 transition-colors hover:bg-red-500/10"
             >
-              <LogOut className="w-5 h-5 group-hover:scale-110 transition-transform" />
-              <span className="font-medium">Logout</span>
+              <LogOut className="h-5 w-5" />
+              <span className="font-medium">Log out</span>
             </button>
-          </div>
-          <div className="absolute bottom-4 left-0 w-full text-center text-[10px] text-muted">
-            Ip~Cosy WebApp {APP_VERSION}
+            <p className="pb-2 pt-1 text-center text-[10px] text-muted">Ip~Cosy WebApp {APP_VERSION}</p>
           </div>
         </div>
       </div>
 
-      {/* Main Sidebar (Chat List) */}
+      {/* Chat list column */}
       <div
-        className={`w-full md:w-[350px] lg:w-[400px] flex flex-col bg-sidebar border-r border-border h-full ${selectedChat
-          ? "hidden md:flex"
-          : chats.length === 0 && !isLoadingChats
-            ? "hidden md:flex"
-            : "flex"
-          }`}
+        className={`relative flex h-full min-h-0 w-full flex-col border-r border-border bg-sidebar md:w-[350px] lg:w-[400px] ${
+          selectedChat ? "hidden md:flex" : chats.length === 0 && !isLoadingChats ? "hidden md:flex" : "flex"
+        }`}
       >
         {/* Header */}
-        <div className="flex items-center gap-4 p-4 order-1">
+        <div className="flex items-center gap-2 px-3 pb-2 pt-3">
           <button
+            type="button"
             onClick={() => setIsMenuOpen(true)}
-            className="cursor-pointer p-2 -ml-2 rounded-full hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+            aria-label="Open menu"
+            className="cursor-pointer rounded-full p-2 transition-colors hover:bg-foreground/5"
           >
-            <svg
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <line x1="3" y1="12" x2="21" y2="12"></line>
-              <line x1="3" y1="6" x2="21" y2="6"></line>
-              <line x1="3" y1="18" x2="21" y2="18"></line>
-            </svg>
+            <Menu className="h-6 w-6" />
           </button>
-          <div className="flex-1 relative">
-            <input
-              type="text"
-              placeholder="Search"
-              className="w-full rounded-2xl bg-background border border-border px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 transition-shadow"
-            />
-          </div>
+          {searchOpen ? (
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+              <input
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={activeTab === "groups" ? "Search groups" : "Search chats"}
+                className="w-full rounded-2xl border border-border bg-background py-2 pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+              />
+            </div>
+          ) : (
+            <h1 className="flex-1 text-xl font-bold">{activeTab === "groups" ? "Groups" : "Chats"}</h1>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (searchOpen) setQuery("");
+              setSearchOpen(!searchOpen);
+            }}
+            aria-label={searchOpen ? "Close search" : "Search"}
+            className="cursor-pointer rounded-full p-2 transition-colors hover:bg-foreground/5"
+          >
+            {searchOpen ? <X className="h-5 w-5" /> : <Search className="h-5 w-5" />}
+          </button>
         </div>
 
-        {/* Tab Switcher */}
-        <div className="flex gap-2 p-2 bg-sidebar border-t border-border md:bg-background/50 md:mx-2 md:rounded-xl md:mb-2 md:border-none order-3 md:order-2">
-          <button
-            onClick={() => setActiveTab("chats")}
-            className={`flex-1 py-3 md:py-2.5 px-4 rounded-xl md:rounded-lg font-bold md:font-medium text-xs md:text-sm transition-all flex items-center justify-center gap-1 md:gap-2 ${activeTab === "chats"
-              ? "bg-primary text-white shadow-sm"
-              : "hover:bg-black/5 dark:hover:bg-white/5 text-muted-foreground"
-              }`}
-          >
-            <MessageCircle className="w-5 h-5 md:w-4 md:h-4" />
-            <span>Chat</span>
-            {dmChats.reduce((acc, c) => acc + (c.unread || 0), 0) > 0 && (
-              <sup
-                className={`rounded-full text-[10px] md:text-xs font-bold ${activeTab === "chats"
-                  ? "bg-white/20 text-white"
-                  : "bg-primary/10 text-primary"
-                  }`}
-              >
-                {dmChats.reduce((acc, c) => acc + (c.unread || 0), 0)}
-              </sup>
-            )}
-          </button>
-          <button
-            onClick={() => setActiveTab("groups")}
-            className={`flex-1 py-3 md:py-2.5 px-4 rounded-xl md:rounded-lg font-bold md:font-medium text-xs md:text-sm transition-all flex flex-col md:flex-row items-center justify-center gap-1 md:gap-2 ${activeTab === "groups"
-              ? "bg-primary text-white shadow-sm"
-              : "hover:bg-black/5 dark:hover:bg-white/5 text-muted-foreground"
-              }`}
-          >
-            <Users className="w-5 h-5 md:w-4 md:h-4" />
-            <span>Groups</span>
-            {groupChats.reduce((acc, c) => acc + (c.unread || 0), 0) > 0 && (
-              <sup
-                className={`rounded-full text-[10px] md:text-xs font-bold ${activeTab === "groups"
-                  ? "bg-white/20 text-white"
-                  : "bg-primary/10 text-primary"
-                  }`}
-              >
-                {groupChats.reduce((acc, c) => acc + (c.unread || 0), 0)}
-              </sup>
-            )}
-          </button>
+        {/* Tabs (bigger screens; phones use the bar at the bottom) */}
+        <div className="mx-3 mb-2 hidden gap-1 rounded-xl bg-foreground/[0.06] p-1 md:flex">
+          <TabButton active={activeTab === "chats"} onClick={() => setActiveTab("chats")} count={unread(dmChats)}>
+            <MessageCircle className="h-4 w-4" /> Chats
+          </TabButton>
+          <TabButton active={activeTab === "groups"} onClick={() => setActiveTab("groups")} count={unread(groupChats)}>
+            <Users className="h-4 w-4" /> Groups
+          </TabButton>
         </div>
 
         {/* List */}
-        <div className="flex-1 overflow-y-auto space-y-1 p-2 order-2 md:order-3">
-          {/* Anonymous Messages Grouping */}
-          {activeTab === "chats" && anonymousDms.length > 0 && (
-            <div className="mx-2 space-y-1">
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-36 md:pb-24">
+          {activeTab === "chats" && shownAnon.length > 0 && (
+            <div className="mb-1">
               <button
+                type="button"
                 onClick={() => setIsAnonExpanded(!isAnonExpanded)}
-                className={`w-full flex items-center justify-between p-3 rounded-2xl transition-all border border-transparent ${isAnonExpanded
-                  ? "bg-primary/5 border-primary/10"
-                  : "hover:bg-black/5 dark:hover:bg-white/5"
-                  }`}
+                aria-expanded={isAnonExpanded}
+                className="flex w-full cursor-pointer items-center gap-3 rounded-2xl p-3 text-left transition-colors"
+                style={{ backgroundColor: isAnonExpanded ? `${ANON_COLOR}24` : `${ANON_COLOR}14` }}
               >
-                <div className="flex items-center gap-4">
-                  <div className="h-12 w-12 rounded-full bg-gradient-to-br from-gray-400 to-gray-600 flex items-center justify-center text-white shadow-sm">
-                    <Ghost className="w-6 h-6" />
-                  </div>
-                  <div className="text-left">
-                    <h3 className="font-bold text-sm">Anonymous Messages</h3>
-                    <p className="text-[10px] text-muted-foreground">
-                      {anonymousDms.length} conversations
-                    </p>
-                  </div>
+                <div
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-white"
+                  style={{ backgroundColor: ANON_COLOR }}
+                >
+                  <Ghost className="h-6 w-6" />
                 </div>
-                <div className="flex items-center gap-2">
-                  {totalAnonUnread > 0 && (
-                    <span className="bg-primary text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full min-w-[18px] text-center shadow-sm">
-                      {totalAnonUnread}
-                    </span>
-                  )}
-                  {isAnonExpanded ? (
-                    <ChevronDown className="w-4 h-4 text-muted" />
-                  ) : (
-                    <ChevronRight className="w-4 h-4 text-muted" />
-                  )}
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-sm font-bold">Anonymous messages</h3>
+                  <p className="truncate text-xs text-muted">
+                    {shownAnon.length} {shownAnon.length === 1 ? "conversation" : "conversations"}, names hidden
+                  </p>
                 </div>
+                {totalAnonUnread > 0 && (
+                  <span
+                    className="min-w-[20px] rounded-full px-1.5 py-0.5 text-center text-[11px] font-bold text-white"
+                    style={{ backgroundColor: ANON_COLOR }}
+                  >
+                    {totalAnonUnread}
+                  </span>
+                )}
+                {isAnonExpanded ? <ChevronDown className="h-4 w-4 text-muted" /> : <ChevronRight className="h-4 w-4 text-muted" />}
               </button>
-
               {isAnonExpanded && (
-                <div className="ml-4 pl-4 border-l-2 border-primary/10 space-y-1 animate-in slide-in-from-left-2 duration-200">
-                  {anonymousDms.map((chat) => (
-                    <div
+                <div className="mt-1 space-y-1 pl-3">
+                  {shownAnon.map((chat, i) => (
+                    <ChatRow
                       key={chat.id}
+                      name={shownAnon.length > 1 ? `Stranger ${i + 1}` : "Stranger"}
+                      chat={chat}
+                      selected={selectedChat === chat.id}
                       onClick={() => setSelectedChat(chat.id)}
-                      className={`flex cursor-pointer items-center gap-3 p-2.5 rounded-xl transition-all ${selectedChat === chat.id
-                        ? "bg-primary text-white shadow-md scale-[1.02]"
-                        : "hover:bg-black/5 dark:hover:bg-white/5"
-                        }`}
-                    >
-                      <div
-                        className={`h-8 w-8 rounded-full flex items-center justify-center text-[10px] font-black ${selectedChat === chat.id ? "bg-white/20" : "bg-primary/10 text-primary"}`}
-                      >
-                        AN
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex justify-between items-baseline">
-                          <p className="text-xs font-bold truncate">Stranger</p>
-                          <span
-                            className={`text-[8px] ${selectedChat === chat.id ? "text-white/70" : "text-muted"}`}
-                          >
-                            {chat.time}
-                          </span>
-                        </div>
-                        <p
-                          className={`truncate text-[10px] ${selectedChat === chat.id ? "text-white/80" : "text-muted"}`}
-                        >
-                          {chat.message}
-                        </p>
-                      </div>
-                      {chat.unread > 0 && selectedChat !== chat.id && (
-                        <div className="w-1.5 h-1.5 bg-primary rounded-full shadow-[0_0_5px_#f97316]" />
-                      )}
-                    </div>
+                      color={ANON_COLOR}
+                      icon={<Ghost className="h-5 w-5" />}
+                      small
+                    />
                   ))}
                 </div>
               )}
             </div>
           )}
 
-          {/* Display chats based on active tab */}
-          {displayChats.map((chat) => (
-            <div
-              key={chat.id}
-              onClick={() => setSelectedChat(chat.id)}
-              className={`flex cursor-pointer items-center gap-4 p-3 mx-2 rounded-2xl transition-all ${selectedChat === chat.id
-                ? "bg-primary text-white shadow-lg"
-                : "hover:bg-black/5 dark:hover:bg-white/5"
-                }`}
-            >
-              <div
-                className={`flex h-12 w-12 items-center justify-center rounded-full font-bold text-lg shadow-sm ${selectedChat === chat.id
-                  ? "bg-white/20"
-                  : chat.isGroup
-                    ? "bg-gradient-to-br from-blue-400 to-purple-500 text-white"
-                    : "bg-gradient-to-br from-green-400 to-teal-500 text-white"
-                  }`}
-              >
-                {chat.name.substring(0, 2).toUpperCase()}
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex justify-between items-baseline">
-                  <h3 className="font-bold truncate">{chat.name}</h3>
-                  <div className="flex flex-col items-end gap-1">
-                    <span
-                      className={`text-[10px] ${selectedChat === chat.id ? "text-white/70" : "text-muted"}`}
-                    >
-                      {chat.time}
-                    </span>
-                    {chat.unread > 0 && selectedChat !== chat.id && (
-                      <span className="bg-white text-primary text-[10px] font-bold px-1.5 py-0.5 rounded-full min-w-[18px] text-center shadow-sm">
-                        {chat.unread}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <p
-                  className={`truncate text-xs ${selectedChat === chat.id ? "text-white/80" : "text-muted"}`}
-                >
-                  {chat.message}
-                </p>
-              </div>
-            </div>
-          ))}
+          <div className="space-y-1">
+            {displayChats.map((chat) => (
+              <ChatRow
+                key={chat.id}
+                name={chat.name}
+                chat={chat}
+                selected={selectedChat === chat.id}
+                onClick={() => setSelectedChat(chat.id)}
+                color={colorFor(chat.name || "")}
+              />
+            ))}
+          </div>
 
-          {/* Empty state */}
-          {!isLoadingChats &&
-            displayChats.length === 0 &&
-            (activeTab === "groups" || anonymousDms.length === 0) && (
-              <div className="flex flex-col items-center justify-center py-12 px-4 text-center">
-                <div className="w-16 h-16 rounded-full bg-muted/20 flex items-center justify-center mb-4">
-                  {activeTab === "groups" ? (
-                    <Users className="w-8 h-8 text-muted-foreground" />
-                  ) : (
-                    <MessageCircle className="w-8 h-8 text-muted-foreground" />
-                  )}
-                </div>
-                <h3 className="font-bold text-sm mb-1">
-                  No {activeTab === "groups" ? "Groups" : "Chats"}
-                </h3>
-                <p className="text-xs text-muted-foreground">
-                  {activeTab === "groups"
-                    ? "Create or join a group to get started"
-                    : "Start a conversation to see it here"}
-                </p>
+          {!isLoadingChats && displayChats.length === 0 && (activeTab === "groups" || shownAnon.length === 0) && (
+            <div className="flex flex-col items-center px-6 py-12 text-center">
+              <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent-ink)]">
+                {q ? <Search className="h-7 w-7" /> : activeTab === "groups" ? <Users className="h-7 w-7" /> : <MessageCircle className="h-7 w-7" />}
               </div>
-            )}
+              <h3 className="mb-1 text-sm font-bold">
+                {q ? "Nothing matches" : activeTab === "groups" ? "No groups yet" : "No chats yet"}
+              </h3>
+              <p className="max-w-[240px] text-xs text-muted">
+                {q
+                  ? "Try another name or word."
+                  : activeTab === "groups"
+                    ? "Start a group or join one with a code. Tap + below."
+                    : "Share your public link and people can message you, even without a name."}
+              </p>
+            </div>
+          )}
 
           {isLoadingChats && (
-            <div className="space-y-4 p-2">
+            <div className="space-y-2 p-1">
               {[1, 2, 3].map((i) => (
-                <div key={i} className="flex items-center gap-4 p-3 mx-2">
-                  <div className="h-12 w-12 rounded-full bg-muted animate-pulse" />
+                <div key={i} className="flex items-center gap-3 rounded-2xl p-3">
+                  <div className="h-12 w-12 animate-pulse rounded-full bg-foreground/10" />
                   <div className="flex-1 space-y-2">
-                    <div className="h-4 w-24 bg-muted animate-pulse rounded" />
-                    <div className="h-3 w-full bg-muted animate-pulse rounded" />
+                    <div className="h-4 w-28 animate-pulse rounded bg-foreground/10" />
+                    <div className="h-3 w-full animate-pulse rounded bg-foreground/10" />
                   </div>
                 </div>
               ))}
@@ -448,56 +311,255 @@ export function Sidebar({
           )}
         </div>
 
-        {/* Floating Action Button */}
-        {status === "authenticated" && (
-          <div className="absolute bottom-10 right-6 md:right-auto md:left-[300px] lg:left-[350px] z-20 flex flex-col gap-3">
-            {/* My AI: add AIs, put them in channels, talk to them (any signed-in user) */}
-            <Link
-              href="/my-ai"
-              className="cursor-pointer w-12 h-12 bg-sidebar border border-border text-primary rounded-full flex items-center justify-center shadow-xl hover:scale-110 active:scale-95 transition-all"
-              title="My AI: add an AI"
-              aria-label="My AI: add an AI"
-            >
-              <Bot className="w-5 h-5" />
-            </Link>
-            {/* Join Group Button */}
-            <button
-              onClick={() => setShowJoinGroup(true)}
-              className="cursor-pointer w-12 h-12 bg-sidebar border border-border text-primary rounded-full flex items-center justify-center shadow-xl hover:scale-110 active:scale-95 transition-all"
-              title="Join Group"
-              aria-label="Join Group"
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-                <circle cx="9" cy="7" r="4" />
-                <line x1="19" y1="8" x2="19" y2="14" />
-                <line x1="16" y1="11" x2="22" y2="11" />
-              </svg>
-            </button>
-            {/* Create Group Button */}
-            <button
-              onClick={() => setShowCreateGroup(true)}
-              className="cursor-pointer w-12 h-12 bg-primary text-white rounded-full flex items-center justify-center shadow-2xl hover:scale-110 active:scale-95 transition-all text-2xl group"
-              title="Create Group"
-              aria-label="Create Group"
-            >
-              <span className="group-hover:rotate-90 transition-transform duration-300">
-                +
-              </span>
-            </button>
-          </div>
+        {/* One + button */}
+        {signedIn && (
+          <button
+            type="button"
+            onClick={() => setShowNew(true)}
+            aria-label="New group, join a group or add an AI"
+            className="absolute bottom-[calc(76px+env(safe-area-inset-bottom))] right-4 z-20 flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-primary text-white shadow-xl transition-transform active:scale-95 md:bottom-6"
+          >
+            <Plus className="h-7 w-7" />
+          </button>
         )}
+
+        {/* Bottom tab bar (phones) */}
+        <nav className="absolute inset-x-0 bottom-0 z-10 grid grid-cols-5 border-t border-border bg-sidebar pb-[env(safe-area-inset-bottom)] md:hidden">
+          <BarItem active={activeTab === "chats"} onClick={() => setActiveTab("chats")} label="Chats" count={unread(dmChats)}>
+            <MessageCircle className="h-5 w-5" />
+          </BarItem>
+          <BarItem active={activeTab === "groups"} onClick={() => setActiveTab("groups")} label="Groups" count={unread(groupChats)}>
+            <Users className="h-5 w-5" />
+          </BarItem>
+          <BarItem href="/my-ai" label="My AI">
+            <Bot className="h-5 w-5" />
+          </BarItem>
+          <BarItem href="/profile" label="Me">
+            <User className="h-5 w-5" />
+          </BarItem>
+          <BarItem href="/settings" label="Settings">
+            <Settings className="h-5 w-5" />
+          </BarItem>
+        </nav>
       </div>
+
+      {/* New sheet */}
+      {showNew && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center md:items-center" role="dialog" aria-modal="true" aria-label="Start something new">
+          <div className="absolute inset-0 bg-black/40" onClick={() => setShowNew(false)} />
+          <div className="relative w-full max-w-md rounded-t-3xl border border-border bg-sidebar p-3 pb-[calc(12px+env(safe-area-inset-bottom))] text-foreground shadow-2xl md:rounded-3xl md:pb-3">
+            <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-foreground/20 md:hidden" />
+            <p className="px-3 pb-2 pt-1 text-sm font-bold">Start something new</p>
+            <SheetItem
+              icon={<Users className="h-5 w-5" />}
+              title="New group"
+              detail="Pick a name and invite people with a link"
+              onClick={() => {
+                setShowNew(false);
+                setShowCreateGroup(true);
+              }}
+            />
+            <SheetItem
+              icon={<KeyRound className="h-5 w-5" />}
+              title="Join with a code"
+              detail="Someone gave you a group code"
+              onClick={() => {
+                setShowNew(false);
+                setShowJoinGroup(true);
+              }}
+            />
+            <SheetItem icon={<Bot className="h-5 w-5" />} title="Add an AI" detail="Connect an AI and chat with it" href="/my-ai" />
+            <SheetItem
+              icon={<UserPlus className="h-5 w-5" />}
+              title="Copy my public link"
+              detail="Anyone with it can message you, even without a name"
+              onClick={() => {
+                setShowNew(false);
+                copy(publicLink(user, session), "Public link copied");
+              }}
+            />
+          </div>
+        </div>
+      )}
     </>
+  );
+}
+
+function ChatRow({
+  name,
+  chat,
+  selected,
+  onClick,
+  color,
+  icon,
+  small,
+}: {
+  name: string;
+  chat: any;
+  selected: boolean;
+  onClick: () => void;
+  color: string;
+  icon?: React.ReactNode;
+  small?: boolean;
+}) {
+  const size = small ? "h-10 w-10 text-sm" : "h-12 w-12 text-base";
+  const hasUnread = chat.unread > 0 && !selected;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex w-full cursor-pointer items-center gap-3 rounded-2xl p-3 text-left transition-colors ${
+        selected ? "bg-primary text-white shadow-lg" : "hover:bg-foreground/5"
+      }`}
+    >
+      <div
+        className={`flex ${size} shrink-0 items-center justify-center rounded-full font-bold text-white`}
+        style={{ backgroundColor: selected ? "rgba(255,255,255,0.22)" : color }}
+      >
+        {icon || initials(name)}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline justify-between gap-2">
+          <h3 className={`truncate ${small ? "text-sm" : ""} ${hasUnread ? "font-bold" : "font-semibold"}`}>{name}</h3>
+          <span
+            className={`shrink-0 text-[11px] ${selected ? "text-white/70" : hasUnread ? "font-semibold text-[var(--accent-ink)]" : "text-muted"}`}
+          >
+            {chat.time}
+          </span>
+        </div>
+        <div className="mt-0.5 flex items-center justify-between gap-2">
+          <p className={`truncate text-xs ${selected ? "text-white/80" : hasUnread ? "text-foreground" : "text-muted"}`}>
+            {chat.message || "No messages yet"}
+          </p>
+          {hasUnread && (
+            <span className="min-w-[20px] shrink-0 rounded-full bg-primary px-1.5 py-0.5 text-center text-[11px] font-bold text-white">
+              {chat.unread}
+            </span>
+          )}
+        </div>
+      </div>
+    </button>
+  );
+}
+
+function TabButton({ active, onClick, count, children }: { active: boolean; onClick: () => void; count: number; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg py-2 text-sm font-medium transition-colors ${
+        active ? "bg-primary text-white shadow-sm" : "text-muted-foreground hover:bg-foreground/5"
+      }`}
+    >
+      {children}
+      {count > 0 && (
+        <span className={`rounded-full px-1.5 text-[11px] font-bold ${active ? "bg-white/25" : "bg-[var(--accent-soft)] text-[var(--accent-ink)]"}`}>
+          {count}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function BarItem({
+  active,
+  onClick,
+  href,
+  label,
+  count = 0,
+  children,
+}: {
+  active?: boolean;
+  onClick?: () => void;
+  href?: string;
+  label: string;
+  count?: number;
+  children: React.ReactNode;
+}) {
+  const cls = `relative flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-medium ${
+    active ? "text-[var(--accent-ink)]" : "text-muted"
+  }`;
+  const inner = (
+    <>
+      <span className={`flex h-7 w-12 items-center justify-center rounded-full ${active ? "bg-[var(--accent-soft)]" : ""}`}>{children}</span>
+      {label}
+      {count > 0 && (
+        <span className="absolute right-[calc(50%-22px)] top-1 min-w-[16px] rounded-full bg-primary px-1 text-center text-[10px] font-bold leading-4 text-white">
+          {count > 99 ? "99+" : count}
+        </span>
+      )}
+    </>
+  );
+  if (href)
+    return (
+      <Link href={href} className={cls}>
+        {inner}
+      </Link>
+    );
+  return (
+    <button type="button" onClick={onClick} className={`${cls} cursor-pointer`} aria-current={active ? "page" : undefined}>
+      {inner}
+    </button>
+  );
+}
+
+function MenuLink({ href, icon, label }: { href: string; icon: React.ReactNode; label: string }) {
+  return (
+    <Link href={href} className="flex items-center gap-4 rounded-xl p-3 transition-colors hover:bg-foreground/5">
+      <span className="text-[var(--accent-ink)]">{icon}</span>
+      <span className="font-medium">{label}</span>
+    </Link>
+  );
+}
+
+function MenuCopy({ title, detail, onClick }: { title: string; detail: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex w-full cursor-pointer items-center gap-4 rounded-xl p-3 text-left transition-colors hover:bg-foreground/5"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">{title}</span>
+        <span className="block truncate text-xs text-muted">{detail}</span>
+      </span>
+      <Copy className="h-5 w-5 shrink-0 text-[var(--accent-ink)]" />
+    </button>
+  );
+}
+
+function SheetItem({
+  icon,
+  title,
+  detail,
+  onClick,
+  href,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  detail: string;
+  onClick?: () => void;
+  href?: string;
+}) {
+  const cls = "flex w-full cursor-pointer items-center gap-3 rounded-2xl p-3 text-left transition-colors hover:bg-foreground/5";
+  const inner = (
+    <>
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent-ink)]">{icon}</span>
+      <span className="min-w-0">
+        <span className="block text-sm font-semibold">{title}</span>
+        <span className="block text-xs text-muted">{detail}</span>
+      </span>
+    </>
+  );
+  if (href)
+    return (
+      <Link href={href} className={cls}>
+        {inner}
+      </Link>
+    );
+  return (
+    <button type="button" onClick={onClick} className={cls}>
+      {inner}
+    </button>
   );
 }

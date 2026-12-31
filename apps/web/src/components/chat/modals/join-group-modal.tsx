@@ -39,7 +39,7 @@ export function JoinGroupModal({
           <div className="flex gap-3">
             <button
               onClick={() => setShow(false)}
-              className="flex-1 py-4 text-sm font-bold text-muted hover:bg-black/5 dark:hover:bg-white/5 rounded-2xl transition-colors"
+              className="flex-1 py-4 text-sm font-bold text-muted hover:bg-foreground/5 rounded-2xl transition-colors"
             >
               Cancel
             </button>

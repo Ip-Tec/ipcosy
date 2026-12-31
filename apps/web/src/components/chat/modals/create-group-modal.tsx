@@ -43,7 +43,7 @@ export function CreateGroupModal({
           <Link
             href="/my-ai"
             onClick={() => setShow(false)}
-            className="flex items-center gap-3 rounded-2xl border border-border px-4 py-3 text-left text-xs hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+            className="flex items-center gap-3 rounded-2xl border border-border px-4 py-3 text-left text-xs hover:bg-foreground/5 transition-colors"
           >
             <Bot className="w-5 h-5 shrink-0 text-primary" />
             <span>
@@ -54,7 +54,7 @@ export function CreateGroupModal({
           <div className="flex gap-3">
             <button
               onClick={() => setShow(false)}
-              className="cursor-pointer flex-1 py-4 text-sm font-bold text-muted hover:bg-black/5 dark:hover:bg-white/5 rounded-2xl transition-colors"
+              className="cursor-pointer flex-1 py-4 text-sm font-bold text-muted hover:bg-foreground/5 rounded-2xl transition-colors"
             >
               Cancel
             </button>
