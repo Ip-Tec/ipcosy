@@ -13,7 +13,9 @@ export async function GET() {
       return [name, `${e.code ?? "error"} ${JSON.stringify(e.meta ?? {})} ${(e.message ?? "").split("\n").slice(-2).join(" ").slice(0, 300)}`] as const;
     }
   };
-  const db = (process.env.DATABASE_URL ?? "").replace(/^.*\/([^/?]+)(\?.*)?$/, "$1");
+  // Only the database name after the host, and only if it is a plain word: never any part of the credentials.
+  const m = /^[a-z]+:\/\/[^/]+\/([A-Za-z0-9_]+)(?:\?|$)/.exec(process.env.DATABASE_URL ?? "");
+  const db = m ? m[1] : "unknown";
   const out = Object.fromEntries(
     await Promise.all([
       check("AiSocialProfile", () => prisma.aiSocialProfile.findFirst({ select: { agentId: true, updatedAt: true, enabledAt: true } })),
