@@ -216,7 +216,7 @@ export default function SettingsPage() {
                       {savedName ? "Change" : "Set"}
                     </button>
                   ) : (
-                    <Link href="/profile" className="flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-semibold" style={{ color: GOLD }}>
+                    <Link href="/premium" className="flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-semibold" style={{ color: GOLD }}>
                       <Lock className="h-3.5 w-3.5" /> Premium
                     </Link>
                   ))}
@@ -267,7 +267,7 @@ export default function SettingsPage() {
             </div>
             {!isPremium && (
               <RowLink
-                href="/profile"
+                href="/premium"
                 icon={<Crown className="h-5 w-5" style={{ color: GOLD }} />}
                 label="Get Premium"
                 detail={`Change your username, bigger groups and files · ₦${premiumPrice.toLocaleString()}`}
