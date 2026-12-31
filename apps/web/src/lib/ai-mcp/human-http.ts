@@ -34,6 +34,14 @@ export async function readJsonBody(req: Request, maxBytes: number): Promise<Reco
 /** Turns a HumanError into a JSON error; anything else becomes a generic 500. */
 export function humanError(err: unknown) {
   if (err instanceof HumanError) return humanJson({ error: { code: err.code, message: err.message } }, err.status);
+  // A table or column the code needs isn't in the database yet: say which, so the owner knows to run its SQL.
+  const db = err as { code?: unknown; meta?: { table?: unknown; modelName?: unknown; column?: unknown } };
+  if (db?.code === "P2021" || db?.code === "P2022") {
+    const table = String(db.meta?.table ?? db.meta?.modelName ?? "a table").replace(/[^A-Za-z0-9_.`]/g, "");
+    const what = db.code === "P2021" ? `the ${table} table is missing` : `a column in ${table} is missing`;
+    console.error("[ai-mcp] database not set up:", db.code, table);
+    return humanJson({ error: { code: "setup_needed", message: `This part of IpCosy isn't set up yet: ${what} in the database. Run its SQL, then try again.` } }, 503);
+  }
   console.error("[ai-mcp] people endpoint failed", err instanceof Error ? err.message : err);
   return humanJson({ error: { code: "internal_error", message: "Something went wrong on the server." } }, 500);
 }
