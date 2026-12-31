@@ -1,366 +1,241 @@
 "use client";
 
-export const dynamic = "force-dynamic";
-
-import { useState, useEffect } from "react";
-import { useSession } from "next-auth/react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { ArrowLeft, Headphones, LifeBuoy, Loader2, Send } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  ChevronLeft,
-  Send,
-  Loader2,
-  MessageSquare,
-  Filter,
-} from "lucide-react";
+import { AdminHeader, Chip, EmptyState, FilterChips, Panel, shortDate } from "@/components/admin/ui";
+import { SUPPORT_MESSAGE_MAX } from "@/lib/support-limits";
 
-interface SupportTicket {
+interface Ticket {
   id: string;
   subject: string;
   message: string;
   status: string;
-  priority: string;
   createdAt: string;
-  user: {
-    id: string;
-    name?: string;
-    email?: string;
-    username?: string;
-  };
-  responses: SupportResponse[];
+  user: { id: string; name?: string; email?: string; username?: string };
+  responses: { id: string; message: string; isAdmin: boolean; createdAt: string }[];
 }
 
-interface SupportResponse {
-  id: string;
-  message: string;
-  isAdmin: boolean;
-  createdAt: string;
-  user: {
-    id: string;
-    name?: string;
-    email?: string;
-  };
-}
+type Filter = "OPEN" | "IN_PROGRESS" | "RESOLVED" | "CLOSED" | "ALL";
+const STATUS: Record<string, { label: string; tone: "blue" | "amber" | "green" | "gray" }> = {
+  OPEN: { label: "New", tone: "blue" },
+  IN_PROGRESS: { label: "In progress", tone: "amber" },
+  RESOLVED: { label: "Resolved", tone: "green" },
+  CLOSED: { label: "Closed", tone: "gray" },
+};
 
-const STATUSES = ["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"];
+const who = (t: Ticket) => t.user?.name || (t.user?.username ? `@${t.user.username}` : t.user?.email) || "Someone";
 
 export default function AdminSupportTicketsPage() {
-  const { data: session, status: sessionStatus } = useSession();
-  const [tickets, setTickets] = useState<SupportTicket[]>([]);
-  const [selectedTicket, setSelectedTicket] = useState<SupportTicket | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [replyMessage, setReplyMessage] = useState("");
-  const [newStatus, setNewStatus] = useState("");
-  const [isReplying, setIsReplying] = useState(false);
-  const [filterStatus, setFilterStatus] = useState("OPEN");
+  const [filter, setFilter] = useState<Filter>("OPEN");
+  const [tickets, setTickets] = useState<Ticket[] | null>(null);
+  const [forbidden, setForbidden] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [reply, setReply] = useState("");
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  const load = useCallback(async (f: Filter) => {
+    setTickets(null);
+    try {
+      const res = await fetch(`/api/admin/support-tickets${f === "ALL" ? "" : `?status=${f}`}`);
+      if (res.status === 403) {
+        setForbidden(true);
+        setTickets([]);
+        return;
+      }
+      if (!res.ok) throw new Error();
+      setTickets(await res.json());
+    } catch {
+      setTickets([]);
+      toast.error("Couldn't load support questions");
+    }
+  }, []);
 
   useEffect(() => {
-    if (sessionStatus === "authenticated") {
-      fetchTickets();
-    }
-  }, [sessionStatus, filterStatus]);
+    load(filter);
+  }, [filter, load]);
 
-  const fetchTickets = async () => {
-    try {
-      const query = filterStatus ? `?status=${filterStatus}` : "";
-      const res = await fetch(`/api/admin/support-tickets${query}`);
-      if (res.ok) {
-        const data = await res.json();
-        setTickets(data);
-        if (data.length > 0 && !selectedTicket) {
-          setSelectedTicket(data[0]);
-          setNewStatus(data[0].status);
-        }
-      } else if (res.status === 403) {
-        toast.error("Admin access required");
-      }
-    } catch (error) {
-      console.error("Error fetching tickets:", error);
-      toast.error("Failed to load support tickets");
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const open = tickets?.find((t) => t.id === openId) || null;
+  useEffect(() => {
+    if (open) setStatus(open.status);
+  }, [open?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [open?.id, open?.responses.length]);
 
-  const handleReply = async (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    if (!replyMessage.trim() || !selectedTicket) return;
-
-    setIsReplying(true);
+    if (!open || busy) return;
+    const text = reply.trim();
+    const statusChanged = status && status !== open.status;
+    if (!text && !statusChanged) return;
+    setBusy(true);
     try {
-      const res = await fetch(`/api/admin/support-tickets/${selectedTicket.id}`, {
+      const res = await fetch(`/api/admin/support-tickets/${open.id}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: replyMessage,
-          status: newStatus,
-        }),
+        body: JSON.stringify({ message: text, status: statusChanged ? status : undefined }),
       });
-
-      if (res.ok) {
-        toast.success("Response sent!");
-        setReplyMessage("");
-
-        // Refresh the selected ticket
-        const ticketRes = await fetch(
-          `/api/admin/support-tickets/${selectedTicket.id}`
-        );
-        if (ticketRes.ok) {
-          const updated = await ticketRes.json();
-          setSelectedTicket(updated);
-          setNewStatus(updated.status);
-
-          // Update in list
-          setTickets(
-            tickets.map((t) =>
-              t.id === updated.id
-                ? { ...updated, status: updated.status }
-                : t
-            )
-          );
-        }
-      } else {
-        const text = await res.text();
-        toast.error(text || "Failed to send response");
-      }
-    } catch (error) {
-      console.error("Error sending response:", error);
-      toast.error("Failed to send response");
+      const d = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(d?.error || "Couldn't send. Try again.");
+      setReply("");
+      const fresh = await fetch(`/api/admin/support-tickets/${open.id}`).then((r) => (r.ok ? r.json() : null));
+      if (fresh) setTickets((all) => (all || []).map((t) => (t.id === fresh.id ? { ...t, ...fresh } : t)));
+      toast.success(text ? "Reply sent" : "Status saved");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't send. Try again.");
     } finally {
-      setIsReplying(false);
+      setBusy(false);
     }
   };
 
-  if (sessionStatus === "unauthenticated") {
+  if (open) {
+    const statusChanged = status && status !== open.status;
     return (
-      <div className="flex h-screen flex-col bg-background text-foreground items-center justify-center">
-        <p className="text-lg font-semibold">Please sign in to access this page</p>
-      </div>
-    );
-  }
+      <div className="space-y-3">
+        <button type="button" onClick={() => setOpenId(null)} className="flex cursor-pointer items-center gap-1 text-sm font-semibold text-[var(--accent-ink)]">
+          <ArrowLeft className="h-4 w-4" /> All questions
+        </button>
+        <Panel className="p-4">
+          <div className="flex items-start gap-2">
+            <h1 className="min-w-0 flex-1 text-lg font-bold [overflow-wrap:anywhere]">{open.subject}</h1>
+            <Chip tone={STATUS[open.status]?.tone || "gray"}>{STATUS[open.status]?.label || open.status}</Chip>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            From {who(open)}
+            {open.user?.email && who(open) !== open.user.email ? ` · ${open.user.email}` : ""} · {shortDate(open.createdAt)}
+          </p>
+        </Panel>
 
-  if (isLoading) {
-    return (
-      <div className="flex h-screen flex-col bg-background text-foreground">
-        <div className="flex items-center gap-4 border-b border-border bg-sidebar p-4 shadow-sm">
-          <Skeleton className="h-6 w-32" />
+        <div className="flex flex-col gap-3">
+          <Bubble fromSupport={false} name={who(open)} text={open.message} at={open.createdAt} />
+          {open.responses.map((r) => (
+            <Bubble key={r.id} fromSupport={r.isAdmin} name={r.isAdmin ? "You (support)" : who(open)} text={r.message} at={r.createdAt} />
+          ))}
+          <div ref={bottomRef} />
         </div>
-        <div className="flex-1 p-4 md:p-8 max-w-6xl mx-auto w-full">
-          <Skeleton className="h-96 w-full rounded-2xl" />
-        </div>
+
+        <form onSubmit={submit} className="sticky bottom-0 -mx-4 space-y-2 border-t border-border bg-background/95 px-4 pb-[calc(10px+env(safe-area-inset-bottom))] pt-3 backdrop-blur md:mx-0 md:rounded-3xl md:border md:bg-sidebar md:p-3">
+          <div className="flex items-center gap-2">
+            <label htmlFor="ticket-status" className="text-xs font-semibold text-muted-foreground">
+              Status
+            </label>
+            <select
+              id="ticket-status"
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+              className="min-w-0 flex-1 rounded-xl border border-border bg-background px-2 py-1.5 text-sm"
+            >
+              {Object.entries(STATUS).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-end gap-2">
+            <textarea
+              value={reply}
+              onChange={(e) => setReply(e.target.value)}
+              maxLength={SUPPORT_MESSAGE_MAX}
+              rows={2}
+              placeholder={`Reply to ${who(open)}…`}
+              aria-label="Reply"
+              className="max-h-40 min-w-0 flex-1 resize-none rounded-2xl border border-border bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent-soft)]"
+              disabled={busy}
+            />
+            <button
+              type="submit"
+              disabled={busy || (!reply.trim() && !statusChanged)}
+              className="flex h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-2xl bg-primary px-4 text-sm font-bold text-white disabled:opacity-50"
+            >
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+              {reply.trim() ? "Send" : "Save"}
+            </button>
+          </div>
+        </form>
       </div>
     );
   }
 
   return (
-    <div className="flex h-screen flex-col bg-background text-foreground">
-      {/* Header */}
-      <div className="flex items-center gap-4 border-b border-border bg-sidebar p-4 shadow-sm">
-          <ChevronLeft className="w-3 h-3" />
-          Admin Panel
-        <h1 className="text-xl font-bold">Support Tickets</h1>
-      </div>
+    <>
+      <AdminHeader title="Support" detail="Questions people sent from their Help page." />
+      <FilterChips
+        options={[
+          { value: "OPEN", label: "New" },
+          { value: "IN_PROGRESS", label: "In progress" },
+          { value: "RESOLVED", label: "Resolved" },
+          { value: "CLOSED", label: "Closed" },
+          { value: "ALL", label: "All" },
+        ]}
+        value={filter}
+        onChange={(f) => {
+          setOpenId(null);
+          setFilter(f);
+        }}
+      />
 
-      <div className="flex-1 overflow-hidden p-4 md:p-8 max-w-6xl mx-auto w-full">
-        {tickets.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full text-center">
-            <MessageSquare className="w-12 h-12 text-muted-foreground/30 mb-4" />
-            <h2 className="text-xl font-semibold mb-2">No Support Tickets</h2>
-            <p className="text-muted-foreground">
-              There are no {filterStatus ? filterStatus.toLowerCase() : ""} support
-              tickets at the moment.
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 h-full">
-            {/* Tickets List */}
-            <div className="lg:col-span-1 bg-sidebar rounded-2xl border border-border overflow-hidden flex flex-col">
-              <div className="p-4 border-b border-border space-y-4">
-                <h2 className="font-semibold flex items-center gap-2">
-                  <Filter className="w-4 h-4" />
-                  Filter by Status
-                </h2>
-                <div className="flex flex-wrap gap-2">
-                  {STATUSES.map((s) => (
-                    <button
-                      key={s}
-                      onClick={() => setFilterStatus(s)}
-                      className={`px-3 py-1 text-xs font-semibold rounded-full transition-colors ${
-                        filterStatus === s
-                          ? "bg-primary text-white"
-                          : "bg-background text-muted-foreground hover:bg-background/80"
-                      }`}
-                    >
-                      {s}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex-1 overflow-y-auto">
-                {tickets.map((ticket) => (
-                  <button
-                    key={ticket.id}
-                    onClick={() => {
-                      setSelectedTicket(ticket);
-                      setNewStatus(ticket.status);
-                    }}
-                    className={`w-full text-left p-4 border-b border-border hover:bg-background/50 transition-colors ${
-                      selectedTicket?.id === ticket.id
-                        ? "bg-primary/10 border-l-4 border-l-primary"
-                        : ""
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2 mb-2">
-                      <div className="flex-1 min-w-0">
-                        <p className="font-semibold text-sm line-clamp-2">
-                          {ticket.subject}
-                        </p>
-                        <p className="text-xs text-muted-foreground mt-1">
-                          {ticket.user.email}
-                        </p>
-                      </div>
-                      <span
-                        className={`text-[10px] font-bold px-2 py-1 rounded-full whitespace-nowrap flex-shrink-0 ${
-                          ticket.status === "OPEN"
-                            ? "bg-blue-500/10 text-blue-600"
-                            : ticket.status === "IN_PROGRESS"
-                              ? "bg-yellow-500/10 text-yellow-600"
-                              : ticket.status === "RESOLVED"
-                                ? "bg-green-500/10 text-green-600"
-                                : "bg-gray-500/10 text-gray-600"
-                        }`}
-                      >
-                        {ticket.status}
+      {forbidden ? (
+        <EmptyState
+          icon={<LifeBuoy className="h-10 w-10" />}
+          title="Your account isn't marked as an admin"
+          detail="Support questions need the admin switch on your own account. Turn it on for yourself on the People page."
+        />
+      ) : !tickets ? (
+        <div className="space-y-2">
+          <Skeleton className="h-20 w-full rounded-3xl" />
+          <Skeleton className="h-20 w-full rounded-3xl" />
+        </div>
+      ) : tickets.length === 0 ? (
+        <EmptyState icon={<LifeBuoy className="h-10 w-10" />} title="Nothing here" detail="No questions with this status." />
+      ) : (
+        <Panel className="overflow-hidden">
+          <ul>
+            {tickets.map((t) => {
+              const last = t.responses[t.responses.length - 1];
+              return (
+                <li key={t.id} className="border-b border-border last:border-b-0">
+                  <button type="button" onClick={() => setOpenId(t.id)} className="flex w-full min-w-0 cursor-pointer flex-col gap-1 p-4 text-left hover:bg-foreground/[0.04]">
+                    <span className="flex min-w-0 items-start gap-2">
+                      <span className="min-w-0 flex-1 truncate font-semibold">{t.subject}</span>
+                      <span className="shrink-0 text-[11px] text-muted">{shortDate(last?.createdAt || t.createdAt)}</span>
+                    </span>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
+                        {who(t)}: {last ? (last.isAdmin ? `You replied: ${last.message}` : last.message) : t.message}
                       </span>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      {new Date(ticket.createdAt).toLocaleDateString()}
-                    </p>
+                      <Chip tone={STATUS[t.status]?.tone || "gray"}>{STATUS[t.status]?.label || t.status}</Chip>
+                    </span>
                   </button>
-                ))}
-              </div>
-            </div>
+                </li>
+              );
+            })}
+          </ul>
+        </Panel>
+      )}
+    </>
+  );
+}
 
-            {/* Ticket Detail */}
-            {selectedTicket && (
-              <div className="lg:col-span-2 bg-sidebar rounded-2xl border border-border overflow-hidden flex flex-col">
-                {/* Header */}
-                <div className="p-6 border-b border-border">
-                  <div className="flex items-start justify-between mb-4">
-                    <div className="flex-1">
-                      <h2 className="text-lg font-bold">{selectedTicket.subject}</h2>
-                      <p className="text-xs text-muted-foreground mt-1">
-                        From:{" "}
-                        <span className="font-semibold">
-                          {selectedTicket.user.email}
-                        </span>
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        Created {new Date(selectedTicket.createdAt).toLocaleDateString()}
-                      </p>
-                    </div>
-                    <div className="flex flex-col gap-2">
-                      <span
-                        className={`text-xs font-bold px-3 py-1 rounded-full text-center ${
-                          selectedTicket.status === "OPEN"
-                            ? "bg-blue-500/10 text-blue-600"
-                            : selectedTicket.status === "IN_PROGRESS"
-                              ? "bg-yellow-500/10 text-yellow-600"
-                              : selectedTicket.status === "RESOLVED"
-                                ? "bg-green-500/10 text-green-600"
-                                : "bg-gray-500/10 text-gray-600"
-                        }`}
-                      >
-                        {selectedTicket.status}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Messages */}
-                <div className="flex-1 overflow-y-auto p-6 space-y-4">
-                  {/* Original Message */}
-                  <div className="bg-background/50 rounded-lg p-4 border border-border">
-                    <p className="text-xs text-muted-foreground font-semibold mb-2">
-                      User&apos;s Issue
-                    </p>
-                    <p className="text-sm">{selectedTicket.message}</p>
-                  </div>
-
-                  {/* Responses */}
-                  {selectedTicket.responses.length > 0 && (
-                    <div className="space-y-4">
-                      {selectedTicket.responses.map((response) => (
-                        <div
-                          key={response.id}
-                          className={`rounded-lg p-4 border ${
-                            response.isAdmin
-                              ? "bg-blue-500/5 border-blue-200 dark:border-blue-900/30"
-                              : "bg-background/50 border-border"
-                          }`}
-                        >
-                          <p className="text-xs text-muted-foreground font-semibold mb-2">
-                            {response.isAdmin ? "🔵 Admin Response" : "User"}
-                          </p>
-                          <p className="text-sm">{response.message}</p>
-                          <p className="text-xs text-muted-foreground mt-2">
-                            {new Date(response.createdAt).toLocaleString()}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Reply Form */}
-                <div className="p-6 border-t border-border space-y-4">
-                  <div>
-                    <label className="text-xs font-semibold block mb-2">
-                      Update Status
-                    </label>
-                    <select
-                      value={newStatus}
-                      onChange={(e) => setNewStatus(e.target.value)}
-                      className="w-full px-3 py-2 border border-border rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-primary/20"
-                    >
-                      {STATUSES.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <form onSubmit={handleReply} className="flex gap-3">
-                    <textarea
-                      value={replyMessage}
-                      onChange={(e) => setReplyMessage(e.target.value)}
-                      placeholder="Type your response..."
-                      rows={3}
-                      className="flex-1 px-3 py-2 border border-border rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 resize-none"
-                      disabled={isReplying}
-                    />
-                    <button
-                      type="submit"
-                      disabled={isReplying || !replyMessage.trim()}
-                      className="bg-primary text-white px-4 py-2 rounded-lg hover:opacity-90 disabled:opacity-50 font-semibold flex items-center gap-2 h-fit"
-                    >
-                      {isReplying ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <Send className="w-4 h-4" />
-                      )}
-                      Send
-                    </button>
-                  </form>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
+function Bubble({ fromSupport, name, text, at }: { fromSupport: boolean; name: string; text: string; at: string }) {
+  return (
+    <div className={`flex flex-col ${fromSupport ? "items-end" : "items-start"}`}>
+      <span className="mb-1 flex items-center gap-1 px-1 text-[11px] font-semibold text-muted-foreground">
+        {fromSupport && <Headphones className="h-3 w-3" />}
+        {name}
+      </span>
+      <div
+        className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-sm [overflow-wrap:anywhere] ${
+          fromSupport ? "rounded-br-md bg-primary text-white" : "rounded-bl-md border border-border bg-sidebar"
+        }`}
+      >
+        {text}
       </div>
+      <span className="mt-1 px-1 text-[10px] text-muted">{new Date(at).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span>
     </div>
   );
 }

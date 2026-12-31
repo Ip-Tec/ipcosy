@@ -2,210 +2,156 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
+import { Ban, Crown, Search, ShieldCheck, UserSearch } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
+import { colorFor, initials } from "@/components/chat/sidebar";
+import { AdminHeader, Chip, EmptyState, Panel, useConfirm } from "@/components/admin/ui";
+
+type User = { id: string; name?: string; email?: string; username?: string; image?: string; isAdmin: boolean; isPremium: boolean; isBanned: boolean };
+type Field = "isAdmin" | "isPremium" | "isBanned";
 
 export default function AdminUsersPage() {
-  const [searchQuery, setSearchQuery] = useState("");
-  const [users, setUsers] = useState<any[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
+  const [query, setQuery] = useState("");
+  const [searched, setSearched] = useState("");
+  const [users, setUsers] = useState<User[]>([]);
+  const [searching, setSearching] = useState(false);
+  const { ask, sheet } = useConfirm();
 
-  const handleSearchUsers = async () => {
-    if (!searchQuery.trim()) return;
-    setIsSearching(true);
+  const search = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const q = query.trim();
+    if (!q) return;
+    setSearching(true);
     try {
-      const res = await fetch(
-        `/api/admin/users?query=${encodeURIComponent(searchQuery)}`,
-      );
-      if (res.ok) {
-        const data = await res.json();
-        setUsers(data);
-      }
-    } catch (e) {
-      toast.error("Failed to search users");
+      const res = await fetch(`/api/admin/users?query=${encodeURIComponent(q)}`);
+      if (!res.ok) throw new Error();
+      setUsers(await res.json());
+      setSearched(q);
+    } catch {
+      toast.error("Couldn't search people. Try again.");
     } finally {
-      setIsSearching(false);
+      setSearching(false);
     }
   };
 
-  const handleUpdateUser = async (
-    targetUserId: string,
-    field: string,
-    currentValue: boolean,
-  ) => {
-    try {
-      const res = await fetch("/api/admin/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: targetUserId, [field]: !currentValue }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        toast.success(`User updated: ${field} is now ${!currentValue}`);
-
-        if (data.user) {
-          setUsers((prev) =>
-            prev.map((u) => (u.id === targetUserId ? data.user : u)),
-          );
-        } else {
-          setUsers((prev) =>
-            prev.map((u) =>
-              u.id === targetUserId ? { ...u, [field]: !currentValue } : u,
-            ),
-          );
-        }
-      } else {
-        const data = await res.json();
-        toast.error(data.error || "Failed to update user");
-      }
-    } catch (e) {
-      toast.error("Error updating user");
+  const update = async (u: User, field: Field) => {
+    const next = !u[field];
+    const res = await fetch("/api/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: u.id, [field]: next }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast.error(data.error || "Couldn't update this person");
+      return;
     }
+    setUsers((all) => all.map((x) => (x.id === u.id ? (data.user ?? { ...x, [field]: next }) : x)));
+    toast.success("Saved");
+  };
+
+  const name = (u: User) => u.name || (u.username ? `@${u.username}` : "This person");
+
+  const confirmFor = (u: User, field: Field) => {
+    const n = name(u);
+    const copy: Record<Field, [string, string, string, boolean]> = {
+      isAdmin: u.isAdmin
+        ? [`Remove ${n} as an admin?`, "They lose admin access straight away.", "Remove admin", true]
+        : [`Make ${n} an admin?`, "Admins can answer support questions and see other people's tickets. Only do this for someone you trust.", "Make admin", false],
+      isPremium: u.isPremium
+        ? [`Take Premium away from ${n}?`, "They go back to the free limits. Any payment they made isn't refunded by this.", "Remove Premium", true]
+        : [`Give ${n} Premium?`, "They get Premium for free, without paying.", "Give Premium", false],
+      isBanned: u.isBanned
+        ? [`Unban ${n}?`, "They can sign in and send messages again.", "Unban", false]
+        : [`Ban ${n}?`, "They can't sign in or send messages until you unban them.", "Ban", true],
+    };
+    const [title, body, confirmLabel, danger] = copy[field];
+    ask({ title, body, confirmLabel, danger, run: () => update(u, field) });
   };
 
   return (
-    <div className="space-y-8">
-      <div className="space-y-2">
-        <h1 className="text-3xl font-black">User Management</h1>
-        <p className="text-muted">
-          Search, moderate, and manage user accounts.
-        </p>
-      </div>
+    <>
+      <AdminHeader title="People" detail="Find someone to give Premium, make an admin, or ban." />
 
-      <section className="bg-sidebar rounded-[2rem] border border-border p-8 shadow-2xl space-y-6">
-        <div className="space-y-4">
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={searchQuery}
-              onKeyDown={(e) => e.key === "Enter" && handleSearchUsers()}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by name, email, or username..."
-              className="flex-1 bg-background border border-border rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all font-medium"
-            />
-            <button
-              onClick={handleSearchUsers}
-              className="cursor-pointer bg-foreground text-background px-6 rounded-xl font-bold text-sm hover:opacity-90 transition-opacity"
-            >
-              Search
-            </button>
-          </div>
+      <form onSubmit={search} className="flex gap-2">
+        <label className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Name, email or username"
+            aria-label="Search people"
+            className="w-full rounded-2xl border border-border bg-sidebar py-3 pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent-soft)]"
+          />
+        </label>
+        <button type="submit" disabled={!query.trim() || searching} className="cursor-pointer rounded-2xl bg-primary px-4 text-sm font-bold text-white disabled:opacity-50">
+          Search
+        </button>
+      </form>
 
-          <div className="space-y-3 max-h-[600px] overflow-y-auto pr-2 custom-scrollbar">
-            {isSearching && (
-              <div className="space-y-3">
-                {[1, 2, 3].map((i) => (
-                  <Skeleton key={i} className="h-24 w-full rounded-2xl" />
-                ))}
-              </div>
-            )}
-
-            {!isSearching && users.length > 0 && (
-              <div className="grid gap-3">
-                {users.map((u) => (
-                  <div
-                    key={u.id}
-                    className="p-5 bg-background rounded-2xl border border-border group hover:border-primary/30 transition-all space-y-4"
-                  >
-                    <div className="flex items-center gap-4">
-                      <div className="h-12 w-12 rounded-full overflow-hidden bg-primary/10 border border-primary/20 flex-shrink-0">
-                        {u.image ? (
-                          <img
-                            src={u.image}
-                            className="w-full h-full object-cover"
-                            alt={u.name}
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center font-bold text-sm uppercase text-primary">
-                            {u.name?.substring(0, 1) || "U"}
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <p className="font-bold text-sm truncate">
-                            {u.name || "Unknown User"}
-                          </p>
-                          {u.isBanned && (
-                            <span className="bg-red-500 text-white text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider">
-                              BANNED
-                            </span>
-                          )}
-                          {u.isPremium && (
-                            <span className="bg-yellow-500/20 text-yellow-600 text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider border border-yellow-500/20">
-                              PREMIUM
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-muted truncate font-mono mt-0.5">
-                          {u.email} <span className="opacity-30 mx-1">|</span> @
-                          {u.username || "no_username"}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-2 pt-4 border-t border-border/50">
-                      <button
-                        onClick={() =>
-                          handleUpdateUser(u.id, "isAdmin", u.isAdmin)
-                        }
-                        className={`cursor-pointer text-[10px] font-black px-4 py-2 rounded-xl border transition-all flex-1 ${
-                          u.isAdmin
-                            ? "bg-red-500/10 text-red-600 border-red-500/20 hover:bg-red-500 hover:text-white"
-                            : "bg-muted/30 text-muted-foreground border-border hover:bg-foreground hover:text-background"
-                        }`}
-                      >
-                        {u.isAdmin ? "REVOKE ADMIN" : "MAKE ADMIN"}
-                      </button>
-                      <button
-                        onClick={() =>
-                          handleUpdateUser(u.id, "isPremium", u.isPremium)
-                        }
-                        className={`cursor-pointer text-[10px] font-black px-4 py-2 rounded-xl border transition-all flex-1 ${
-                          u.isPremium
-                            ? "bg-yellow-500/10 text-yellow-600 border-yellow-500/20 hover:bg-yellow-500 hover:text-white"
-                            : "bg-blue-500/10 text-blue-600 border-blue-500/20 hover:bg-blue-500 hover:text-white"
-                        }`}
-                      >
-                        {u.isPremium ? "REVOKE PREMIUM" : "GRANT PREMIUM"}
-                      </button>
-                      <button
-                        onClick={() =>
-                          handleUpdateUser(u.id, "isBanned", u.isBanned)
-                        }
-                        className={`cursor-pointer text-[10px] font-black px-4 py-2 rounded-xl border transition-all flex-1 ${
-                          u.isBanned
-                            ? "bg-green-500/10 text-green-600 border-green-500/20 hover:bg-green-500 hover:text-white"
-                            : "bg-red-500/10 text-red-600 border-red-500/20 hover:bg-red-500 hover:text-white"
-                        }`}
-                      >
-                        {u.isBanned ? "UNBAN ACCESS" : "BAN USER"}
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {!isSearching && searchQuery && users.length === 0 && (
-              <div className="text-center py-12 space-y-2">
-                <p className="text-4xl">🤷‍♂️</p>
-                <p className="text-sm text-muted font-medium">
-                  No users found matching "{searchQuery}"
-                </p>
-              </div>
-            )}
-
-            {!searchQuery && users.length === 0 && (
-              <div className="text-center py-12 space-y-2 opacity-50">
-                <p className="text-4xl">🔍</p>
-                <p className="text-sm text-muted font-medium">
-                  Search for a user to begin managing them.
-                </p>
-              </div>
-            )}
-          </div>
+      {searching ? (
+        <div className="space-y-2">
+          <Skeleton className="h-28 w-full rounded-3xl" />
+          <Skeleton className="h-28 w-full rounded-3xl" />
         </div>
-      </section>
-    </div>
+      ) : !searched ? (
+        <EmptyState icon={<UserSearch className="h-10 w-10" />} title="Search for someone" detail="Results show up to 20 people." />
+      ) : users.length === 0 ? (
+        <EmptyState icon={<UserSearch className="h-10 w-10" />} title={`No one matches "${searched}"`} />
+      ) : (
+        <ul className="space-y-2">
+          {users.map((u) => (
+            <li key={u.id}>
+              <Panel className="p-4">
+                <div className="flex items-center gap-3">
+                  {u.image ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={u.image} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover" />
+                  ) : (
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white" style={{ background: colorFor(u.name || u.email || u.id) }}>
+                      {initials(u.name || u.email || "?")}
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-semibold">{u.name || "No name"}</p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {u.username ? `@${u.username}` : "No username"}
+                      {u.email ? ` · ${u.email}` : ""}
+                    </p>
+                  </div>
+                </div>
+                {(u.isAdmin || u.isPremium || u.isBanned) && (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {u.isAdmin && <Chip tone="blue">Admin</Chip>}
+                    {u.isPremium && <Chip tone="gold">Premium</Chip>}
+                    {u.isBanned && <Chip tone="red">Banned</Chip>}
+                  </div>
+                )}
+                <div className="mt-3 grid grid-cols-3 gap-2 border-t border-border pt-3">
+                  <ActionButton icon={<Crown className="h-4 w-4" />} label={u.isPremium ? "Remove Premium" : "Give Premium"} onClick={() => confirmFor(u, "isPremium")} />
+                  <ActionButton icon={<ShieldCheck className="h-4 w-4" />} label={u.isAdmin ? "Remove admin" : "Make admin"} onClick={() => confirmFor(u, "isAdmin")} />
+                  <ActionButton icon={<Ban className="h-4 w-4" />} label={u.isBanned ? "Unban" : "Ban"} danger={!u.isBanned} onClick={() => confirmFor(u, "isBanned")} />
+                </div>
+              </Panel>
+            </li>
+          ))}
+        </ul>
+      )}
+      {sheet}
+    </>
+  );
+}
+
+function ActionButton({ icon, label, onClick, danger }: { icon: React.ReactNode; label: string; onClick: () => void; danger?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex min-w-0 cursor-pointer flex-col items-center gap-1 rounded-2xl bg-foreground/[0.05] px-1 py-2 text-[11px] font-semibold leading-tight transition-colors hover:bg-foreground/[0.09] ${danger ? "text-red-500" : ""}`}
+    >
+      {icon}
+      <span className="text-center">{label}</span>
+    </button>
   );
 }
