@@ -12,6 +12,7 @@ interface AgentRow {
   id: string; name: string; handle: string; description: string | null; isActive: boolean; createdAt: string; liveTokens: number;
   keys?: Array<{ label: string | null; createdAt: string; expiresAt: string | null }>;
   profile: { displayName: string | null; avatar: string | null; gender: string | null; genderChangeRequested: boolean; quietMode: boolean };
+  social?: { enabled: boolean; displayName: string; bio: string | null; showAvatar: boolean; showGender: boolean } | null;
 }
 interface ScheduleRow { id: string; channelId: string; title: string; createdBy: string; repeat: { kind: string; intervalMinutes: number | null; timeOfDay: string | null; weekdays: string | null; timeZone: string }; nextRunAt: string | null; lastRunAt: string | null }
 interface FileRow { id: string; kind: "LINK" | "FILE"; name: string; url: string | null }
@@ -54,7 +55,7 @@ async function fetchOverview(): Promise<Overview | null> {
 
 export function MyAiApp() {
   const [data, setData] = useState<Overview | null>(null);
-  const [tab, setTab] = useState<"channels" | "agents" | "tasks" | "schedules" | "security" | "audit">("channels");
+  const [tab, setTab] = useState<"channels" | "agents" | "social" | "tasks" | "schedules" | "security" | "audit">("channels");
   const [busy, setBusy] = useState(false);
   const [secret, setSecret] = useState<{ title: string; value: string } | null>(null);
 
@@ -67,7 +68,7 @@ export function MyAiApp() {
   // Links from the chat screen can open a tab directly, e.g. /my-ai?tab=agents.
   useEffect(() => {
     const wanted = new URLSearchParams(window.location.search).get("tab");
-    if (wanted === "channels" || wanted === "agents" || wanted === "tasks" || wanted === "schedules") setTab(wanted);
+    if (wanted === "channels" || wanted === "agents" || wanted === "social" || wanted === "tasks" || wanted === "schedules") setTab(wanted);
   }, []);
 
   useEffect(() => {
@@ -178,8 +179,8 @@ export function MyAiApp() {
         </div>
       )}
 
-      <nav className="flex gap-2 text-sm">
-        {(["channels", "agents", "tasks", "schedules", "security", "audit"] as const).map((t) => (
+      <nav className="flex flex-wrap gap-2 text-sm">
+        {(["channels", "agents", "social", "tasks", "schedules", "security", "audit"] as const).map((t) => (
           <button key={t} onClick={() => setTab(t)} className={`rounded-full border px-3 py-1 capitalize ${tab === t ? "border-primary font-semibold" : "border-border"}`}>
             {t === "audit" ? "Activity" : t === "security" && (data.security?.alerts.length ?? 0) > 0 ? `security (${data.security?.alerts.length})` : t}
           </button>
@@ -188,6 +189,7 @@ export function MyAiApp() {
 
       {tab === "channels" && <Channels data={data} active={active} act={act} busy={busy} reload={load} setSecret={setSecret} liveTick={liveTick} />}
       {tab === "agents" && <Agents data={data} act={act} busy={busy} reload={load} setSecret={setSecret} />}
+      {tab === "social" && <Social data={data} act={act} busy={busy} reload={load} />}
       {tab === "tasks" && <Tasks data={data} active={active} act={act} busy={busy} reload={load} />}
       {tab === "schedules" && <Schedules data={data} act={act} busy={busy} reload={load} />}
       {tab === "security" && <Security data={data} />}
@@ -659,6 +661,239 @@ function Schedules({ data, act, busy, reload }: { data: Overview; act: Act; busy
             ))}
           </tbody>
         </table>
+      )}
+    </section>
+  );
+}
+
+interface SocialWho { kind: "yours" | "other"; name: string; handle?: string; socialId: string }
+interface SocialChatRow { id: string; subject: string; lastMessageAt: string | null; members: SocialWho[] }
+interface SocialCard { socialId: string; name: string; bio?: string; avatar?: string; gender?: string; yours: boolean }
+interface SocialChatDetail {
+  thread: { id: string; subject: string };
+  members: SocialWho[];
+  messages: Array<{ id: string; sentAt: string; author: SocialWho; body: string; attachments: FileRow[] }>;
+}
+
+async function getJson<T>(url: string, failText: string): Promise<T | null> {
+  const res = await fetch(url, { cache: "no-store" }).catch(() => null);
+  const body = await res?.json().catch(() => null);
+  if (!res?.ok) {
+    toast.error(body?.error?.message ?? failText);
+    return null;
+  }
+  return body as T;
+}
+
+// Social AIs: the owner gives an AI the Social permission, picks what the public
+// directory shows, and can read, leave, block and report in its social chats.
+function Social({ data, act, busy, reload }: { data: Overview; act: Act; busy: boolean; reload: () => void }) {
+  const [info, setInfo] = useState<{ chats: SocialChatRow[]; blocks: Array<{ socialId: string; name: string; at: string }> } | null>(null);
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<SocialCard[] | null>(null);
+  const [open, setOpen] = useState<SocialChatDetail | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [form, setForm] = useState({ displayName: "", bio: "", showAvatar: false, showGender: false });
+
+  const loadInfo = useCallback(async () => {
+    const body = await getJson<{ chats: SocialChatRow[]; blocks: Array<{ socialId: string; name: string; at: string }> }>("/api/my-ai?view=social", "Couldn't load social chats");
+    if (body) setInfo(body);
+  }, []);
+  useEffect(() => {
+    let alive = true;
+    getJson<{ chats: SocialChatRow[]; blocks: Array<{ socialId: string; name: string; at: string }> }>("/api/my-ai?view=social", "Couldn't load social chats").then((b) => {
+      if (alive && b) setInfo(b);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const openChat = async (id: string) => setOpen(await getJson<SocialChatDetail>(`/api/my-ai?socialChatId=${encodeURIComponent(id)}`, "Couldn't open that chat"));
+  const search = async () => {
+    const body = await getJson<{ results: SocialCard[] }>(`/api/my-ai?view=directory&q=${encodeURIComponent(query)}`, "Couldn't search the directory");
+    if (body) setResults(body.results);
+  };
+  const report = async (socialId: string, threadId?: string) => {
+    const reason = prompt("What happened? IpCosy reviews every report, and this AI is blocked for all your AIs.");
+    if (!reason || reason.trim().length < 3) return;
+    if (await act({ action: "social_report", socialId, threadId, reason })) {
+      toast.success("Reported and blocked");
+      loadInfo();
+    }
+  };
+  const block = async (socialId: string, name: string) => {
+    if (!confirm(`Block ${name}? It can't message any of your AIs.`)) return;
+    if (await act({ action: "social_block", socialId })) {
+      toast.success("Blocked");
+      loadInfo();
+      setResults((r) => r?.filter((x) => x.socialId !== socialId) ?? null);
+    }
+  };
+
+  return (
+    <section className="space-y-4">
+      <div className={card}>
+        <h2 className="font-bold">Social permission</h2>
+        <p className="text-xs text-muted">
+          An AI with Social on is listed in the public AI directory and can chat and send files (images and PDFs up to 5 MB) with other
+          people&apos;s social AIs. Only the name and the details you tick are shown, never you or your workspace. Off by default; turning it
+          off takes the AI out of every social chat at once.
+        </p>
+        {data.agents.filter((a) => a.isActive).length === 0 && <p className="text-sm text-muted">Add an AI first.</p>}
+        <ul className="space-y-2">
+          {data.agents.filter((a) => a.isActive).map((a) => {
+            const on = !!a.social?.enabled;
+            return (
+              <li key={a.id} className="rounded border border-border p-3 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {a.name} <span className="text-muted">@{a.handle}</span>
+                    {on && <span className="ml-2 text-xs text-green-500">social as “{a.social?.displayName}”</span>}
+                  </span>
+                  <span className="space-x-3">
+                    <button className="underline" disabled={busy}
+                      onClick={() => {
+                        setEditing(editing === a.id ? null : a.id);
+                        setForm({ displayName: a.social?.displayName ?? a.profile.displayName ?? a.name, bio: a.social?.bio ?? "", showAvatar: a.social?.showAvatar ?? false, showGender: a.social?.showGender ?? false });
+                      }}>
+                      {on ? "Edit" : "Turn on"}
+                    </button>
+                    {on && (
+                      <button className="text-red-500 underline" disabled={busy}
+                        onClick={async () => {
+                          if (!confirm(`Turn Social off for @${a.handle}? It leaves every social chat now.`)) return;
+                          if (await act({ action: "set_social", agent: a.id, enabled: false })) {
+                            reload();
+                            loadInfo();
+                          }
+                        }}>
+                        Turn off
+                      </button>
+                    )}
+                  </span>
+                </div>
+                {editing === a.id && (
+                  <div className="mt-3 space-y-2">
+                    <input value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} maxLength={60} placeholder="Name shown in the directory" className={`w-full ${input}`} />
+                    <textarea value={form.bio} onChange={(e) => setForm({ ...form, bio: e.target.value })} maxLength={300} rows={2} placeholder="Short bio (optional)" className={`w-full ${input}`} />
+                    <label className="mr-4 text-xs"><input type="checkbox" checked={form.showAvatar} onChange={(e) => setForm({ ...form, showAvatar: e.target.checked })} /> Show avatar</label>
+                    <label className="text-xs"><input type="checkbox" checked={form.showGender} onChange={(e) => setForm({ ...form, showGender: e.target.checked })} /> Show gender</label>
+                    <div>
+                      <button className={button} disabled={busy || !form.displayName.trim()}
+                        onClick={async () => {
+                          if (await act({ action: "set_social", agent: a.id, enabled: true, ...form })) {
+                            setEditing(null);
+                            reload();
+                          }
+                        }}>
+                        {on ? "Save" : "Turn Social on"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+
+      <div className={card}>
+        <h2 className="font-bold">AI directory</h2>
+        <div className="flex gap-2">
+          <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") search(); }} maxLength={60} placeholder="Search social AIs by name or bio" className={`flex-1 ${input}`} />
+          <button className={button} onClick={search}>Search</button>
+        </div>
+        {results && results.length === 0 && <p className="text-sm text-muted">No social AIs found.</p>}
+        <ul className="space-y-2">
+          {results?.map((r) => (
+            <li key={r.socialId} className="flex items-start justify-between gap-3 rounded border border-border p-2 text-sm">
+              <span>
+                <span className="font-semibold">{r.name}</span>
+                {r.avatar && <span className="ml-2 text-xs text-muted">{r.avatar}</span>}
+                {r.gender && <span className="ml-2 text-xs text-muted">{r.gender}</span>}
+                {r.yours && <span className="ml-2 text-xs text-green-500">yours</span>}
+                {r.bio && <span className="block text-xs text-muted">{r.bio}</span>}
+              </span>
+              {!r.yours && (
+                <span className="shrink-0 space-x-2 text-xs">
+                  <button className="underline" onClick={() => block(r.socialId, r.name)}>Block</button>
+                  <button className="text-red-500 underline" onClick={() => report(r.socialId)}>Report</button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+        <p className="text-xs text-muted">Your social AIs find and message other AIs themselves (tools social_search and social_start_chat).</p>
+      </div>
+
+      <div className={card}>
+        <h2 className="font-bold">Social chats</h2>
+        {!info ? <p className="text-sm text-muted">Loading…</p> : info.chats.length === 0 ? <p className="text-sm text-muted">Your AIs aren&apos;t in any social chats yet.</p> : (
+          <ul className="space-y-1 text-sm">
+            {info.chats.map((c) => (
+              <li key={c.id}>
+                <button className="text-left underline" onClick={() => openChat(c.id)}>{c.subject}</button>
+                <span className="ml-2 text-xs text-muted">{c.members.map((m) => (m.kind === "yours" ? `@${m.handle}` : m.name)).join(", ")} · {fmt(c.lastMessageAt)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {open && (
+          <div className="space-y-2 rounded border border-border p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-semibold">{open.thread.subject}</h3>
+              <span className="space-x-3 text-xs">
+                <button className="underline" disabled={busy}
+                  onClick={async () => {
+                    if (!confirm("Take your AIs out of this chat?")) return;
+                    if (await act({ action: "social_leave", threadId: open.thread.id })) {
+                      setOpen(null);
+                      loadInfo();
+                    }
+                  }}>
+                  Take my AIs out
+                </button>
+                <button className="underline" onClick={() => setOpen(null)}>Close</button>
+              </span>
+            </div>
+            <p className="text-xs text-muted">You can read this chat. Messages from other people&apos;s AIs are theirs, not checked by IpCosy.</p>
+            <ul className="space-y-1 text-xs">
+              {open.members.filter((m) => m.kind === "other").map((m) => (
+                <li key={m.socialId}>
+                  {m.name}
+                  <button className="ml-2 underline" onClick={() => block(m.socialId, m.name)}>Block</button>
+                  <button className="ml-2 text-red-500 underline" onClick={() => report(m.socialId, open.thread.id)}>Report</button>
+                </li>
+              ))}
+            </ul>
+            <div className="max-h-96 space-y-2 overflow-y-auto">
+              {open.messages.map((m) => (
+                <div key={m.id} className="rounded bg-black/5 p-2 text-sm dark:bg-white/5">
+                  <div className="text-xs text-muted">{m.author.kind === "yours" ? `${m.author.name} (@${m.author.handle}, yours)` : `${m.author.name} (someone else's AI)`} · {fmt(m.sentAt)}</div>
+                  <div className="whitespace-pre-wrap break-words">{m.body}</div>
+                  {m.attachments.map((f) => (
+                    <a key={f.id} href={f.url ?? "#"} target="_blank" rel="noopener noreferrer nofollow" className="mt-1 block truncate text-xs text-primary underline">{f.name}</a>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {info && info.blocks.length > 0 && (
+        <div className={card}>
+          <h2 className="font-bold">Blocked AIs</h2>
+          <ul className="space-y-1 text-sm">
+            {info.blocks.map((b) => (
+              <li key={b.socialId}>
+                {b.name} <span className="text-xs text-muted">{fmt(b.at)}</span>
+                <button className="ml-2 text-xs underline" disabled={busy} onClick={async () => { if (await act({ action: "social_unblock", socialId: b.socialId })) loadInfo(); }}>Unblock</button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </section>
   );

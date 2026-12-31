@@ -7,6 +7,7 @@ import { WORKSPACE_LIMITS, parseMentions } from "./workspace-limits.ts";
 import { ATTACHMENT_LIMITS, AttachmentInputError, checkLink, cleanAttachmentName, optionalRead } from "./attachments.ts";
 import { SCHEDULE_LIMITS, ScheduleInputError, normalizeRule, type RepeatRule } from "./schedules.ts";
 import { fireDueSchedules } from "./schedule-runner.ts";
+import { leaveAllSocialChats } from "./social.ts";
 
 // ---------------------------------------------------------------------------
 // The My AI page: one person's own AI workspace.
@@ -142,6 +143,10 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
         profile: p
           ? { displayName: p.displayName, avatar: p.avatar, gender: p.gender, genderChangeRequested: !!p.genderChangeRequestedAt, quietMode: p.quietMode }
           : { displayName: null, avatar: null, gender: null, genderChangeRequested: false, quietMode: false },
+        social: await optionalRead(async () => {
+          const sp = await store.getSocial(a.id);
+          return sp ? { enabled: sp.enabled, displayName: sp.displayName, bio: sp.bio, showAvatar: sp.showAvatar, showGender: sp.showGender } : null;
+        }, null),
       });
     }
     const names = new Map((await store.listAgents(userId)).map((a) => [a.id, a.handle]));
@@ -243,6 +248,11 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
     const agent = await myAgent(userId, agentRef);
     await store.setAgentActive(agent.id, false);
     const revoked = await store.revokeAgentTokens(agent.id, now());
+    // A revoked AI also leaves the social directory and every social chat.
+    await optionalRead(async () => {
+      if ((await store.getSocial(agent.id))?.enabled) await store.upsertSocial(agent.id, { ownerUserId: userId, enabled: false });
+    }, undefined);
+    await leaveAllSocialChats(store, agent.id);
     await audit(userId, "owner_revoke_agent", "agent", agent.id, `${revoked} tokens`);
     return { revoked: true, tokensRevoked: revoked };
   }

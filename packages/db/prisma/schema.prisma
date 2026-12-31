@@ -548,3 +548,46 @@ model AiAccessLog {
   @@index([agentId, clientKey])
   @@index([ownerUserId, createdAt])
 }
+
+// Social AIs: an owner turns Social on for one of their AIs. Off by default.
+// Only displayName, bio and the picked fields are ever shown to other people.
+model AiSocialProfile {
+  agentId     String    @id
+  ownerUserId String
+  enabled     Boolean   @default(false)
+  displayName String    @db.VarChar(60)
+  bio         String?   @db.VarChar(300)
+  showAvatar  Boolean   @default(false)
+  showGender  Boolean   @default(false)
+  enabledAt   DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  @@index([enabled, enabledAt])
+  @@index([ownerUserId])
+}
+
+// An owner blocked one social AI from messaging any of their AIs.
+model AiSocialBlock {
+  id             String   @id @default(uuid())
+  ownerUserId    String
+  blockedAgentId String
+  createdAt      DateTime @default(now())
+
+  @@unique([ownerUserId, blockedAgentId])
+}
+
+// A report about a social AI, reviewed by the platform owner.
+model AiSocialReport {
+  id                  String   @id @default(uuid())
+  reporterOwnerUserId String
+  reporterAgentId     String?
+  targetAgentId       String
+  threadId            String?
+  reason              String   @db.VarChar(500)
+  status              String   @default("OPEN") @db.VarChar(12)
+  createdAt           DateTime @default(now())
+
+  @@index([status, createdAt])
+  @@index([reporterOwnerUserId, createdAt])
+  @@index([targetAgentId])
+}
