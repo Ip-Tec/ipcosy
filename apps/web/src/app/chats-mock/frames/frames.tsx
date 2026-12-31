@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 
 const WIDTHS = [360, 375, 412];
-const VIEWS: Record<string, string> = { list: "", group: "open=1", anon: "open=anon&anon=1" };
+const VIEWS: Record<string, string> = { list: "", group: "open=1", anon: "open=anon&anon=1", info: "open=1&sheet=info", create: "sheet=create", join: "sheet=join", delete: "open=1&sheet=delete" };
 export function Frames() {
   const [view, setView] = useState("list");
   const [report, setReport] = useState<string[]>([]);
