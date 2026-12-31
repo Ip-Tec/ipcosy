@@ -141,7 +141,7 @@ function Avatar({ name, size = 44, muted = false, badge }: { name: string; size?
 function AvatarPair({ names, size = 52 }: { names: string[]; size?: number }) {
   if (names.length === 0) return <Avatar name="Channel" size={size} />;
   if (names.length === 1) return <Avatar name={names[0]} size={size} />;
-  const s = Math.round(size * 0.72);
+  const s = Math.round(size * 0.64);
   return (
     <span aria-hidden="true" className="relative shrink-0" style={{ width: size, height: size }}>
       <span className="absolute left-0 top-0"><Avatar name={names[0]} size={s} /></span>
