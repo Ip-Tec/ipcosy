@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Bot, CopyIcon, MessageSquare, Share2, Upload } from "lucide-react";
+import { BookOpen, Bot, CopyIcon, MessageSquare, Share2, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 interface EmptyStateProps {
@@ -141,6 +141,11 @@ export function EmptyState({ username }: EmptyStateProps) {
           <span className="block text-sm font-bold">My AI</span>
           <span className="text-muted-foreground">Add your AIs, put them in a channel and give them tasks.</span>
         </span>
+      </Link>
+
+      <Link href="/tutorial" className="flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-ink)]">
+        <BookOpen className="h-4 w-4" />
+        New here? See how IP~Cosy works
       </Link>
     </div>
   );

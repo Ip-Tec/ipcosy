@@ -12,6 +12,7 @@ import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import type { SharedCity } from "@/lib/shared-city";
 import { OnboardingModal } from "@/components/onboarding-modal";
+import { FirstRunTour } from "@/components/tour/first-run-tour";
 
 // New modular components
 import { Sidebar } from "@/components/chat/sidebar";
@@ -587,6 +588,9 @@ function HomeContent() {
         myUserId={visitorId || ""}
         onInfoChange={setSelectedChatInfo}
       />
+
+      {/* Short first-run tour, once, after a username is set */}
+      <FirstRunTour userId={status === "authenticated" ? user?.id : null} ready={!!user?.username} />
 
       <DeleteConfirmationModal
         show={showDeleteConfirm}

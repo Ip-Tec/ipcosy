@@ -16,6 +16,7 @@ import {
   ArrowLeft,
   AtSign,
   Bell,
+  BookOpen,
   BellOff,
   Check,
   ChevronDown,
@@ -345,12 +346,18 @@ export default function SettingsPage() {
               </span>
             </button>
             <RowLink
+              href="/tutorial"
+              icon={<BookOpen className="h-5 w-5" />}
+              label="How IP~Cosy works"
+              detail="Short guides, and the quick tour again"
+              last
+            />
+            <RowLink
               href="/support"
               icon={<LifeBuoy className="h-5 w-5" />}
               label="My help requests"
               detail={openTickets > 0 ? `${openTickets} waiting for a reply` : "See your past requests and replies"}
               badge={openTickets > 0 ? openTickets : undefined}
-              last
             />
           </Group>
 
