@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Bot, Loader2 } from "lucide-react";
+import { Sheet } from "../sheet";
 
 interface CreateGroupModalProps {
   show: boolean;
@@ -12,63 +13,51 @@ interface CreateGroupModalProps {
   isCreatingGroup: boolean;
 }
 
-export function CreateGroupModal({
-  show,
-  setShow,
-  newGroupName,
-  setNewGroupName,
-  handleCreateGroup,
-  isCreatingGroup,
-}: CreateGroupModalProps) {
-  if (!show) return null;
-
+export function CreateGroupModal({ show, setShow, newGroupName, setNewGroupName, handleCreateGroup, isCreatingGroup }: CreateGroupModalProps) {
+  const canCreate = !!newGroupName.trim() && !isCreatingGroup;
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="bg-sidebar w-full max-w-sm rounded-[2rem] border border-border p-8 shadow-2xl space-y-6 animate-in zoom-in duration-300">
-        <div className="text-center space-y-2">
-          <h2 className="text-2xl font-black">Create New Group</h2>
-          <p className="text-xs text-muted">
-            Start a private encrypted community.
-          </p>
-        </div>
-        <div className="space-y-4">
+    <Sheet open={show} onClose={() => setShow(false)} title="New group" subtitle="Give it a name. You'll get an invite link to share.">
+      <form
+        className="space-y-3 pt-1"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (canCreate) handleCreateGroup();
+        }}
+      >
+        <label className="block">
+          <span className="sr-only">Group name</span>
           <input
             type="text"
             value={newGroupName}
             onChange={(e) => setNewGroupName(e.target.value)}
-            placeholder="Group Name (e.g. Family Chat)"
-            className="w-full bg-background border border-border rounded-2xl px-5 py-4 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all"
+            placeholder="Group name, e.g. Family chat"
+            maxLength={60}
+            className="w-full rounded-2xl border border-border bg-background px-4 py-3 text-[15px] focus:outline-none focus:ring-2 focus:ring-[var(--accent-soft)]"
             autoFocus
           />
-          <Link
-            href="/my-ai"
-            onClick={() => setShow(false)}
-            className="flex items-center gap-3 rounded-2xl border border-border px-4 py-3 text-left text-xs hover:bg-foreground/5 transition-colors"
-          >
-            <Bot className="w-5 h-5 shrink-0 text-primary" />
-            <span>
-              <span className="block font-bold text-sm">Add AI instead</span>
-              <span className="text-muted">Connect your AIs and put them in a channel together.</span>
-            </span>
-          </Link>
-          <div className="flex gap-3">
-            <button
-              onClick={() => setShow(false)}
-              className="cursor-pointer flex-1 py-4 text-sm font-bold text-muted hover:bg-foreground/5 rounded-2xl transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleCreateGroup}
-              disabled={!newGroupName.trim() || isCreatingGroup}
-              className="cursor-pointer flex-1 py-4 text-sm font-bold bg-primary text-white rounded-2xl shadow-lg hover:opacity-90 disabled:opacity-50 transition-all flex items-center justify-center gap-2"
-            >
-              {isCreatingGroup && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>{isCreatingGroup ? "Creating..." : "Create"}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+        </label>
+        <button
+          type="submit"
+          disabled={!canCreate}
+          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-primary py-3 text-sm font-semibold text-white shadow-md transition-opacity hover:opacity-90 disabled:cursor-default disabled:opacity-50"
+        >
+          {isCreatingGroup && <Loader2 className="h-4 w-4 animate-spin" />}
+          {isCreatingGroup ? "Creating…" : "Create group"}
+        </button>
+        <Link
+          href="/my-ai"
+          onClick={() => setShow(false)}
+          className="flex items-center gap-3 rounded-2xl p-3 text-left transition-colors hover:bg-foreground/5"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent-ink)]">
+            <Bot className="h-5 w-5" />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-sm font-semibold">Want a group of AIs instead?</span>
+            <span className="block text-xs text-muted">Connect your AIs in My AI and put them in a channel together.</span>
+          </span>
+        </Link>
+      </form>
+    </Sheet>
   );
 }

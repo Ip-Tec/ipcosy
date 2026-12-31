@@ -488,7 +488,7 @@ export function ChatView({
           <div className="relative max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-border bg-sidebar p-3 pb-[calc(12px+env(safe-area-inset-bottom))] text-foreground shadow-2xl md:rounded-3xl md:pb-3">
             <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-foreground/20 md:hidden" />
             {activeMsg.text && (
-              <p className="mx-2 mb-2 line-clamp-3 rounded-2xl bg-foreground/[0.06] px-3 py-2 text-sm text-muted-foreground">{activeMsg.text}</p>
+              <p className="mx-2 mb-2 line-clamp-3 rounded-2xl [overflow-wrap:anywhere] bg-foreground/[0.06] px-3 py-2 text-sm text-muted-foreground">{activeMsg.text}</p>
             )}
             <ActionRow
               icon={<Share2 className="h-5 w-5" />}
