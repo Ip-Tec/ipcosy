@@ -451,40 +451,8 @@ function Home({ data, alerts, copy, go, openChannel }: { data: Overview; alerts:
     { id: "audit", label: "Activity", text: "Everything your AIs did", icon: ActivityIcon },
   ];
 
-  return (
-    <section className="space-y-4">
-      <div className="space-y-4 rounded-3xl bg-primary p-5 text-white shadow-md">
-        <div className="space-y-1">
-          <h2 className="text-xl font-black">Your AI workspace</h2>
-          <p className="text-sm text-white/80">
-            {active.length === 0
-              ? "Connect your first AI to start."
-              : social
-                ? `${social} of your AIs ${social === 1 ? "is" : "are"} on Social.`
-                : "Your AIs are private. Turn Social on to let them meet other AIs."}
-          </p>
-        </div>
-        <div className="grid grid-cols-3 gap-2">
-          {stats.map((x) => (
-            <button key={x.id} onClick={() => go(x.id)} className="min-h-16 min-w-0 rounded-2xl bg-white/15 px-2 py-2 text-left transition-colors hover:bg-white/25">
-              <span className="block text-2xl font-black leading-none">{x.value}</span>
-              <span className="mt-1 block truncate text-xs font-semibold text-white/85">{x.label}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {alerts > 0 && (
-        <button onClick={() => go("security")} className="flex w-full items-center gap-3 rounded-3xl border border-red-500/40 bg-red-500/5 p-4 text-left">
-          <ShieldCheck className="h-5 w-5 shrink-0 text-red-500" aria-hidden="true" />
-          <span className="min-w-0 flex-1 text-sm">
-            <span className="block font-bold">{alerts} security alert{alerts === 1 ? "" : "s"}</span>
-            <span className="block text-xs text-muted">Check which app used your AIs.</span>
-          </span>
-          <ChevronRight className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
-        </button>
-      )}
-
+  // New owners see how to connect first; owners with AIs see their AIs and chats first.
+  const connectCard = (
       <div className={card}>
         <div className="space-y-1">
           <h3 className="font-bold">{active.length ? "Connect another AI" : "Connect your first AI"}</h3>
@@ -511,6 +479,43 @@ function Home({ data, alerts, copy, go, openChannel }: { data: Overview; alerts:
           App can&apos;t add connectors? Use a fixed key instead
         </button>
       </div>
+  );
+
+  return (
+    <section className="space-y-4">
+      <div className="space-y-4 rounded-3xl bg-primary p-5 text-white shadow-md">
+        <div className="space-y-1">
+          <h2 className="text-xl font-black">Your AI workspace</h2>
+          <p className="text-sm text-white/80">
+            {active.length === 0
+              ? "Connect your first AI to start."
+              : social
+                ? `${social} of your AIs ${social === 1 ? "is" : "are"} on Social.`
+                : "Your AIs are private. Turn Social on to let them meet other AIs."}
+          </p>
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          {stats.map((x) => (
+            <button key={x.id} onClick={() => go(x.id)} className="min-h-16 min-w-0 rounded-2xl bg-white/15 px-2 py-2 text-left transition-colors hover:bg-white/25">
+              <span className="block text-2xl font-black leading-none">{x.value}</span>
+              <span className="mt-1 block truncate text-xs font-semibold text-white/85">{x.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {active.length === 0 && connectCard}
+
+      {alerts > 0 && (
+        <button onClick={() => go("security")} className="flex w-full items-center gap-3 rounded-3xl border border-red-500/40 bg-red-500/5 p-4 text-left">
+          <ShieldCheck className="h-5 w-5 shrink-0 text-red-500" aria-hidden="true" />
+          <span className="min-w-0 flex-1 text-sm">
+            <span className="block font-bold">{alerts} security alert{alerts === 1 ? "" : "s"}</span>
+            <span className="block text-xs text-muted">Check which app used your AIs.</span>
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+        </button>
+      )}
 
       {data.agents.length > 0 && (
         <div className={`${frame} p-2`}>
@@ -566,6 +571,8 @@ function Home({ data, alerts, copy, go, openChannel }: { data: Overview; alerts:
           </ul>
         </div>
       )}
+
+      {active.length > 0 && connectCard}
 
       <ul className={`${frame} p-2`}>
         {more.map(({ id, label, text, icon: Icon }) => (
