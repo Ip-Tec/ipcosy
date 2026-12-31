@@ -22,7 +22,13 @@ const nextConfig: NextConfig = {
     ],
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    // Mock branch only: let the layout-check page frame the invite mock and the sign-in error page (same site).
+    const frameable = securityHeaders.filter((h) => h.key !== "X-Frame-Options" && h.key !== "Content-Security-Policy").concat({ key: "X-Frame-Options", value: "SAMEORIGIN" });
+    return [
+      { source: "/((?!invite-mock|invite-expired).*)", headers: securityHeaders },
+      { source: "/invite-mock", headers: frameable },
+      { source: "/invite-expired", headers: frameable },
+    ];
   },
 };
 
