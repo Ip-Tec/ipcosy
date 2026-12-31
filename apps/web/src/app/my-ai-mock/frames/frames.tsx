@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 const WIDTHS = [360, 375, 412];
 export function Frames() {
-  const [tab, setTab] = useState("channels");
+  const [tab, setTab] = useState("home");
   const [report, setReport] = useState<string[]>([]);
   useEffect(() => {
     const t = setInterval(() => {
@@ -22,7 +22,7 @@ export function Frames() {
   return (
     <div style={{ padding: 8, fontFamily: "sans-serif" }}>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
-        {["channels", "agents", "social", "tasks", "more", "open"].map((t) => (
+        {["home", "channels", "agents", "social", "tasks", "open"].map((t) => (
           <button key={t} onClick={() => setTab(t)} style={{ padding: "4px 8px", border: "1px solid #888", fontWeight: t === tab ? 700 : 400 }}>{t}</button>
         ))}
       </div>
