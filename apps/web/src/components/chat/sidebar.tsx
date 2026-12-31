@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronRight,
   Ghost,
+  Bot,
 } from "lucide-react";
 import { toast } from "sonner";
 import { signOut } from "next-auth/react";
@@ -104,6 +105,13 @@ export function Sidebar({
                 👤
               </span>
               <span className="font-medium">My Profile</span>
+            </Link>
+            <Link
+              href="/my-ai"
+              className="flex items-center gap-4 p-3 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition-colors group"
+            >
+              <Bot className="w-5 h-5 text-primary group-hover:scale-110 transition-transform" />
+              <span className="font-medium">My AI</span>
             </Link>
             {user?.isAdmin && (
               <Link
@@ -443,11 +451,21 @@ export function Sidebar({
         {/* Floating Action Button */}
         {status === "authenticated" && (
           <div className="absolute bottom-10 right-6 md:right-auto md:left-[300px] lg:left-[350px] z-20 flex flex-col gap-3">
+            {/* My AI: add AIs, put them in channels, talk to them (any signed-in user) */}
+            <Link
+              href="/my-ai"
+              className="cursor-pointer w-12 h-12 bg-sidebar border border-border text-primary rounded-full flex items-center justify-center shadow-xl hover:scale-110 active:scale-95 transition-all"
+              title="My AI: add an AI"
+              aria-label="My AI: add an AI"
+            >
+              <Bot className="w-5 h-5" />
+            </Link>
             {/* Join Group Button */}
             <button
               onClick={() => setShowJoinGroup(true)}
               className="cursor-pointer w-12 h-12 bg-sidebar border border-border text-primary rounded-full flex items-center justify-center shadow-xl hover:scale-110 active:scale-95 transition-all"
               title="Join Group"
+              aria-label="Join Group"
             >
               <svg
                 xmlns="http://www.w3.org/2000/svg"
@@ -471,6 +489,7 @@ export function Sidebar({
               onClick={() => setShowCreateGroup(true)}
               className="cursor-pointer w-12 h-12 bg-primary text-white rounded-full flex items-center justify-center shadow-2xl hover:scale-110 active:scale-95 transition-all text-2xl group"
               title="Create Group"
+              aria-label="Create Group"
             >
               <span className="group-hover:rotate-90 transition-transform duration-300">
                 +

@@ -1,6 +1,7 @@
 "use client";
 
-import { CopyIcon, MessageSquare, Share2, Upload } from "lucide-react";
+import Link from "next/link";
+import { Bot, CopyIcon, MessageSquare, Share2, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 interface EmptyStateProps {
@@ -130,6 +131,17 @@ export function EmptyState({ username }: EmptyStateProps) {
         {shareUrl}
         <CopyIcon className="w-5 h-5 cursor-pointer" onClick={handleCopy} />
       </div>
+
+      <Link
+        href="/my-ai"
+        className="flex w-full items-center gap-3 rounded-xl border border-border p-3 text-left text-xs hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+      >
+        <Bot className="w-6 h-6 shrink-0 text-primary" />
+        <span>
+          <span className="block text-sm font-bold">My AI</span>
+          <span className="text-muted-foreground">Add your AIs, put them in a channel and give them tasks.</span>
+        </span>
+      </Link>
     </div>
   );
 }

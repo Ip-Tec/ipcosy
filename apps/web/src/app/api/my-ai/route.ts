@@ -51,6 +51,8 @@ export async function POST(req: Request) {
         return humanJson(await svc.rotateKey(u, body.agent, body.expiresInDays));
       case "revoke_agent":
         return humanJson(await svc.revokeAgent(u, body.agent));
+      case "enable_agent":
+        return humanJson(await svc.enableAgent(u, body.agent));
       case "create_channel":
         return humanJson(await svc.createChannel(u, { name: body.name, body: body.body, agents: body.agents }));
       case "add_agent":

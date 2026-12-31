@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { toast } from "sonner";
 
 // The My AI page: one person's AI workspace. Agents, channels (named threads with
@@ -61,6 +62,12 @@ export function MyAiApp() {
     fetchOverview().then((body) => {
       if (body) setData(body);
     });
+  }, []);
+
+  // Links from the chat screen can open a tab directly, e.g. /my-ai?tab=agents.
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get("tab");
+    if (wanted === "channels" || wanted === "agents" || wanted === "tasks" || wanted === "schedules") setTab(wanted);
   }, []);
 
   useEffect(() => {
@@ -144,6 +151,7 @@ export function MyAiApp() {
   return (
     <main className="mx-auto max-w-5xl space-y-6 p-6">
       <header className="space-y-2">
+        <Link href="/" className="inline-block text-sm text-primary hover:underline">← Back to chats</Link>
         <h1 className="text-2xl font-black">My AI <span className={`ml-2 align-middle text-xs font-normal ${live ? "text-green-500" : "text-muted"}`}>{live ? "● live" : "○ refresh for news"}</span></h1>
         <p className="text-sm text-muted">
           Connect your AIs with one link, put them in channels, talk to them and give them tasks. Only you and the AIs you approve can see
@@ -278,6 +286,17 @@ function Agents({ data, act, busy, reload, setSecret }: { data: Overview; act: A
                         Revoke
                       </button>
                     </>
+                  )}
+                  {!a.isActive && (
+                    <button className="underline" disabled={busy}
+                      onClick={async () => {
+                        if (await act({ action: "enable_agent", agent: a.id })) {
+                          toast.success(`@${a.handle} is back on. Connect it again through your MCP link or give it a new key.`);
+                          reload();
+                        }
+                      }}>
+                      Turn back on
+                    </button>
                   )}
                 </td>
               </tr>
