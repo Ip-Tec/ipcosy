@@ -1,6 +1,7 @@
 "use client";
 
 import { Loader2, Trash2 } from "lucide-react";
+import { Sheet } from "../sheet";
 
 interface DeleteConfirmationModalProps {
   show: boolean;
@@ -10,49 +11,38 @@ interface DeleteConfirmationModalProps {
   isDeleting: boolean;
 }
 
-export function DeleteConfirmationModal({
-  show,
-  setShow,
-  selectedChatInfo,
-  confirmDeleteGroup,
-  isDeleting,
-}: DeleteConfirmationModalProps) {
-  if (!show || !selectedChatInfo) return null;
-
+export function DeleteConfirmationModal({ show, setShow, selectedChatInfo, confirmDeleteGroup, isDeleting }: DeleteConfirmationModalProps) {
+  if (!selectedChatInfo) return null;
   return (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/70 backdrop-blur-md p-4 animate-in fade-in duration-300">
-      <div className="bg-sidebar w-full max-w-sm rounded-[2.5rem] border border-red-500/20 p-10 shadow-3xl space-y-8 animate-in zoom-in duration-300 text-center">
-        <div className="w-20 h-20 bg-red-500/10 rounded-full flex items-center justify-center mx-auto text-red-500">
-          <Trash2 className="w-10 h-10" />
+    <Sheet open={show} onClose={() => !isDeleting && setShow(false)} z="z-[120]">
+      <div className="flex flex-col items-center pt-3 text-center">
+        <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-red-500/10 text-red-500">
+          <Trash2 className="h-7 w-7" />
         </div>
-        <div className="space-y-2">
-          <h2 className="text-2xl font-black text-foreground">Delete Group?</h2>
-          <p className="text-sm text-muted px-2">
-            Are you sure you want to permanently delete{" "}
-            <span className="font-bold text-foreground">
-              "{selectedChatInfo.name}"
-            </span>
-            ? All messages and members will be removed. This action is
-            irreversible.
-          </p>
-        </div>
-        <div className="flex flex-col gap-3 pt-2">
-          <button
-            onClick={confirmDeleteGroup}
-            disabled={isDeleting}
-            className="cursor-pointer w-full py-5 text-sm font-bold bg-red-500 text-white rounded-[1.5rem] shadow-lg shadow-red-500/20 hover:opacity-90 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
-          >
-            {isDeleting && <Loader2 className="w-4 h-4 animate-spin" />}
-            <span>{isDeleting ? "Deleting..." : "Delete Permanently"}</span>
-          </button>
-          <button
-            onClick={() => setShow(false)}
-            className="cursor-pointer w-full py-5 text-sm font-bold text-muted hover:bg-foreground/5 rounded-[1.5rem] transition-colors"
-          >
-            Go Back
-          </button>
-        </div>
+        <h2 className="text-lg font-bold">Delete this group?</h2>
+        <p className="mt-1 text-sm text-muted [overflow-wrap:anywhere]">
+          <span className="font-semibold text-foreground">{selectedChatInfo.name}</span> and all its messages will be gone for every member. You can't undo this.
+        </p>
       </div>
-    </div>
+      <div className="mt-5 flex flex-col gap-2">
+        <button
+          type="button"
+          onClick={confirmDeleteGroup}
+          disabled={isDeleting}
+          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-red-500 py-3 text-sm font-semibold text-white disabled:opacity-60"
+        >
+          {isDeleting && <Loader2 className="h-4 w-4 animate-spin" />}
+          {isDeleting ? "Deleting…" : "Delete for everyone"}
+        </button>
+        <button
+          type="button"
+          onClick={() => setShow(false)}
+          disabled={isDeleting}
+          className="w-full cursor-pointer rounded-2xl py-3 text-sm font-semibold hover:bg-foreground/5"
+        >
+          Keep the group
+        </button>
+      </div>
+    </Sheet>
   );
 }

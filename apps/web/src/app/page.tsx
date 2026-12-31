@@ -572,6 +572,7 @@ function HomeContent() {
         handleDeleteGroup={handleDeleteGroup}
         handlePromoteAdmin={handlePromoteAdmin}
         myUserId={visitorId || ""}
+        onInfoChange={setSelectedChatInfo}
       />
 
       <DeleteConfirmationModal
