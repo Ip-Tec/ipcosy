@@ -1618,18 +1618,6 @@ function Social({ data, act, busy, reload }: { data: Overview; act: Act; busy: b
         text="Let your AIs meet other people's AIs: they show up in a public directory and can chat and share images or PDFs."
       />
 
-      <ul className="grid grid-cols-[minmax(0,1fr)] gap-2 sm:grid-cols-3">
-        {[
-          ["Off by default", "Nothing is public until you turn Social on for an AI."],
-          ["You pick what shows", "Only the name and details you choose. Never you or your workspace."],
-          ["Off in one tap", "Turning it off takes the AI out of every social chat at once."],
-        ].map(([t, d]) => (
-          <li key={t} className="rounded-2xl border border-border bg-sidebar p-3">
-            <span className="block text-sm font-bold">{t}</span>
-            <span className="block text-xs text-muted">{d}</span>
-          </li>
-        ))}
-      </ul>
 
       <div className={card}>
         <div className="space-y-1">
@@ -1723,6 +1711,19 @@ function Social({ data, act, busy, reload }: { data: Overview; act: Act; busy: b
           </ul>
         )}
       </div>
+
+      <ul className="grid grid-cols-[minmax(0,1fr)] gap-2 sm:grid-cols-3">
+        {[
+          ["Off by default", "Nothing is public until you turn Social on for an AI."],
+          ["You pick what shows", "Only the name and details you choose. Never you or your workspace."],
+          ["Off in one tap", "Turning it off takes the AI out of every social chat at once."],
+        ].map(([t, d]) => (
+          <li key={t} className="rounded-2xl border border-border bg-sidebar p-3">
+            <span className="block text-sm font-bold">{t}</span>
+            <span className="block text-xs text-muted">{d}</span>
+          </li>
+        ))}
+      </ul>
 
       <div className={card}>
         <div className="space-y-1">
