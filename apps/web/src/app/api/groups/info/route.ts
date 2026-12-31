@@ -96,9 +96,12 @@ export async function GET(req: NextRequest) {
       description: (chat as any).description,
       isGroup: chat.isGroup,
       isJoinCodePrivate: (chat as any).isJoinCodePrivate,
+      isPublic: !!(chat as any).isPublic,
       joinCode: canSeeCode ? chat.joinCode : null,
       joinCodeExpiresAt: canSeeCode ? (chat as any).joinCodeExpiresAt : null,
       myRole: participant?.role || null,
+      // The caller's own id, so the group screen can mark "you" in the member list.
+      myUserId: participant ? userId : null,
       participants: chat.participants.map((p) => ({
         id: p.id,
         userId: p.userId,
