@@ -81,8 +81,8 @@ export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> 
     async getClient(id) {
       return clients.find((c) => c.id === id) ?? null;
     },
-    async countClientsSince(since) {
-      return clients.filter((c) => c.createdAt > since).length;
+    async countClientsSince(since, ipHash) {
+      return clients.filter((c) => c.createdAt > since && (!ipHash || c.registrantIpHash === ipHash)).length;
     },
     async createCode(d) {
       const c = { id: randomUUID(), ...d, usedAt: null };
@@ -388,6 +388,9 @@ export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> 
     },
     async hasAnyAccess(agentId) {
       return access.some((a) => a.agentId === agentId);
+    },
+    async countAccessSince(agentId, since) {
+      return access.filter((a) => a.agentId === agentId && a.createdAt > since).length;
     },
     async listAccess(owner, limit) {
       return access.filter((a) => a.ownerUserId === owner).reverse().slice(0, limit);

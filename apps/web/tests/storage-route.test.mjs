@@ -12,6 +12,7 @@ function route(session, user) {
   const signed = [];
   const context = vm.createContext({
     console, authOptions: {}, storageEnabled: () => true, requireStorageConfig: () => {}, validateUpload,
+    guestKeyFrom: (req) => req.cookies.get('ipcosy-guest')?.value ?? null,
     getServerSession: async () => session,
     prisma: { user: { findUnique: async () => user } },
     NextResponse: { json: (body, options = {}) => ({ body, status: options.status || 200 }) },

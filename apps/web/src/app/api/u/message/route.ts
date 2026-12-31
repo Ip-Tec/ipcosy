@@ -5,6 +5,7 @@ import { authOptions } from "@/lib/auth";
 import { captureMessageMetadata } from "@/lib/metadata";
 import { createNotification } from "@/lib/notifications";
 import { validateSharedCity } from "@/lib/shared-city";
+import { findOrCreateGuest } from "@/lib/guest";
 
 export async function POST(req: Request) {
   try {
@@ -114,43 +115,17 @@ export async function POST(req: Request) {
         console.log(`New chat created: ${chatId}`);
       }
     } else {
-      // Anonymous user (visitor)
-      const cookieHeader = req.headers.get("cookie");
-      let fingerprint = null;
-
-      if (cookieHeader) {
-        const cookies = cookieHeader.split(";").map((c) => c.trim());
-        const fpCookie = cookies.find((c) =>
-          c.startsWith("ipcosy-fingerprint="),
-        );
-        if (fpCookie) {
-          fingerprint = fpCookie.split("=")[1];
-        }
-      }
-
-      if (!fingerprint || !/^[a-zA-Z0-9_-]{8,128}$/.test(fingerprint)) {
-        console.warn("Messaging attempt without fingerprint");
+      // Anonymous visitor: only the signed, server-issued guest cookie counts.
+      const anonUser = await findOrCreateGuest(req);
+      if (!anonUser) {
         return NextResponse.json(
-          { error: "Anonymous messaging requires browser fingerprint. Please enable cookies." },
-          { status: 400 },
+          { error: "Please refresh the page to start your anonymous session, then send again." },
+          { status: 401 },
         );
       }
-
-      console.log(`Processing visitor message with fingerprint: ${fingerprint}`);
-
-      // Use unique guest users based on fingerprint
-      const anonUser = await prisma.user.upsert({
-        where: { fingerprint: fingerprint },
-        update: {
-          lastLogin: new Date(),
-        },
-        create: {
-          name: "Guest " + fingerprint.substring(0, 4),
-          username: `guest_${fingerprint.substring(0, 8)}_${Math.random().toString(36).substring(2, 6)}`,
-          fingerprint: fingerprint,
-          isPremium: false,
-        },
-      });
+      if (anonUser.isBanned) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
 
       senderId = anonUser.id;
       console.log(`Visitor mapped to user ID: ${senderId}`);

@@ -33,6 +33,8 @@ export interface OAuthClient {
   redirectUris: string[];
   tokenEndpointAuthMethod: "none" | "client_secret_post" | "client_secret_basic";
   clientSecretHash: string | null;
+  /** SHA-256 of the IP that registered the client, used only to limit registrations per IP. */
+  registrantIpHash?: string | null;
   createdAt: Date;
 }
 
@@ -265,7 +267,8 @@ export interface AiStore {
   // OAuth
   createClient(data: Omit<OAuthClient, "id" | "createdAt">): Promise<OAuthClient>;
   getClient(id: string): Promise<OAuthClient | null>;
-  countClientsSince(since: Date): Promise<number>;
+  /** Clients registered after `since`, optionally only those from one registrant IP hash. */
+  countClientsSince(since: Date, registrantIpHash?: string): Promise<number>;
   createCode(data: Omit<OAuthCode, "id" | "usedAt">): Promise<OAuthCode>;
   /** Marks the code used and returns it, or null if missing or already used (atomic). */
   consumeCode(codeHash: string, at: Date): Promise<OAuthCode | null>;
@@ -370,5 +373,7 @@ export interface AiStore {
   hasAccessFromClient(agentId: string, clientKey: string): Promise<boolean>;
   /** True if the agent has any recorded use at all. */
   hasAnyAccess(agentId: string): Promise<boolean>;
+  /** Recorded uses of an agent after `since`; written before each tool runs, so parallel calls all count. */
+  countAccessSince(agentId: string, since: Date): Promise<number>;
   listAccess(ownerUserId: string, limit: number): Promise<AccessEntry[]>;
 }

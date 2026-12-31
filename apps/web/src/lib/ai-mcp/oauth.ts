@@ -8,7 +8,9 @@ import type { Agent, AgentToken, AiStore, OAuthClient } from "./types.ts";
 export const ACCESS_TOKEN_TTL_S = 60 * 60; // 1 hour
 export const REFRESH_TOKEN_TTL_S = 30 * 24 * 60 * 60; // 30 days
 export const CODE_TTL_S = 5 * 60; // 5 minutes
-export const MAX_CLIENT_REGISTRATIONS_PER_HOUR = 100;
+export const MAX_CLIENT_REGISTRATIONS_PER_HOUR = 500;
+/** Per registering IP, so one script can't use up the site-wide allowance for everyone. */
+export const MAX_CLIENT_REGISTRATIONS_PER_IP_PER_HOUR = 10;
 export const SCOPE = "agent";
 
 export const TOKEN_PREFIX = { API: "ipc_ai_", ACCESS: "ipc_at_", REFRESH: "ipc_rt_" } as const;
@@ -65,7 +67,7 @@ export function wwwAuthenticate(origin: string, error?: "invalid_token") {
 
 // --- Dynamic client registration (RFC 7591) --------------------------------
 
-export async function registerClient(store: AiStore, input: unknown, now: Date) {
+export async function registerClient(store: AiStore, input: unknown, now: Date, opts: { registrantIpHash?: string | null } = {}) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new OAuthError("invalid_client_metadata", "Body must be a JSON object.");
   const body = input as Record<string, unknown>;
   const uris = body.redirect_uris;
@@ -83,7 +85,12 @@ export async function registerClient(store: AiStore, input: unknown, now: Date) 
   if (!Array.isArray(grants) || grants.some((g) => g !== "authorization_code" && g !== "refresh_token")) {
     throw new OAuthError("invalid_client_metadata", "Only authorization_code and refresh_token grants are supported.");
   }
-  if ((await store.countClientsSince(new Date(now.getTime() - 3_600_000))) >= MAX_CLIENT_REGISTRATIONS_PER_HOUR) {
+  const hourAgo = new Date(now.getTime() - 3_600_000);
+  const ipHash = opts.registrantIpHash || null;
+  if (ipHash && (await store.countClientsSince(hourAgo, ipHash)) >= MAX_CLIENT_REGISTRATIONS_PER_IP_PER_HOUR) {
+    throw new OAuthError("temporarily_unavailable", "Too many registrations from this network. Try again later.", 429);
+  }
+  if ((await store.countClientsSince(hourAgo)) >= MAX_CLIENT_REGISTRATIONS_PER_HOUR) {
     throw new OAuthError("temporarily_unavailable", "Too many registrations. Try again later.", 429);
   }
   const clientName = String(body.client_name ?? "MCP client").replace(/[\u0000-\u001f]/g, "").slice(0, 120) || "MCP client";
@@ -93,6 +100,7 @@ export async function registerClient(store: AiStore, input: unknown, now: Date) 
     redirectUris: uris,
     tokenEndpointAuthMethod: method,
     clientSecretHash: secret ? sha256(secret) : null,
+    ...(ipHash ? { registrantIpHash: ipHash } : {}),
   });
   return {
     client_id: client.id,

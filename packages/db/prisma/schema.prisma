@@ -342,7 +342,10 @@ model AiOAuthClient {
   redirectUris            String   @db.Text // JSON array
   tokenEndpointAuthMethod String   @default("none") @db.VarChar(32)
   clientSecretHash        String?  @db.VarChar(64)
+  registrantIpHash        String?  @db.VarChar(64) // SHA-256 of the registering IP, for per-IP limits
   createdAt               DateTime @default(now())
+
+  @@index([registrantIpHash, createdAt])
 }
 
 model AiOAuthCode {
@@ -546,6 +549,7 @@ model AiAccessLog {
   createdAt   DateTime @default(now())
 
   @@index([agentId, clientKey])
+  @@index([agentId, createdAt])
   @@index([ownerUserId, createdAt])
 }
 

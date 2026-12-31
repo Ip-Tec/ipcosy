@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@ipcosy/db";
 import { signSocketToken } from "@ipcosy/ip-socket/src/token";
+import { findGuest } from "@/lib/guest";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,11 +19,8 @@ export async function GET(req: NextRequest) {
     const user = await prisma.user.findUnique({ where: { id: session.user.id }, select: { id: true, isBanned: true } });
     if (user && !user.isBanned) userId = user.id;
   } else {
-    const fingerprint = req.cookies.get("ipcosy-fingerprint")?.value;
-    if (fingerprint && /^[a-zA-Z0-9_-]{8,128}$/.test(fingerprint)) {
-      const guest = await prisma.user.findUnique({ where: { fingerprint }, select: { id: true, email: true, isBanned: true } });
-      if (guest && !guest.email && !guest.isBanned) userId = guest.id;
-    }
+    const guest = await findGuest(req);
+    if (guest && !guest.isBanned) userId = guest.id;
   }
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: { "Cache-Control": "no-store" } });
   return NextResponse.json({ token: signSocketToken(userId, secret) }, { headers: { "Cache-Control": "no-store" } });

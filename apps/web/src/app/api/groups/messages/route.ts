@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@ipcosy/db";
 import { messageView } from "@/lib/message-view";
+import { findGuest } from "@/lib/guest";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
@@ -22,24 +23,9 @@ export async function GET(req: NextRequest) {
     let userId = session?.user ? (session.user as any).id : null;
 
     if (!userId) {
-      // Fallback to fingerprint for guests
-      const cookieHeader = req.headers.get("cookie");
-      if (cookieHeader) {
-        const cookies = cookieHeader.split(";").map((c) => c.trim());
-        const fpCookie = cookies.find((c) =>
-          c.startsWith("ipcosy-fingerprint="),
-        );
-        if (fpCookie) {
-          const fingerprint = fpCookie.split("=")[1];
-          const guestUser = await prisma.user.findUnique({
-            where: { fingerprint: fingerprint },
-            select: { id: true },
-          });
-          if (guestUser) {
-            userId = guestUser.id;
-          }
-        }
-      }
+      // Guests are found only by their signed, server-issued cookie.
+      const guestUser = await findGuest(req);
+      if (guestUser) userId = guestUser.id;
     }
 
     // Verify chat and participation

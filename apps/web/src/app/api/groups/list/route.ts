@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@ipcosy/db";
+import { findGuest } from "@/lib/guest";
 
 export async function GET(req: NextRequest) {
   try {
@@ -11,34 +12,11 @@ export async function GET(req: NextRequest) {
     if (session?.user) {
       userId = (session.user as any).id;
     } else {
-      // Fallback to fingerprint for guests
-      const cookieHeader = req.headers.get("cookie");
-      let fingerprint = null;
-
-      if (cookieHeader) {
-        const cookies = cookieHeader.split(";").map((c) => c.trim());
-        const fpCookie = cookies.find((c) =>
-          c.startsWith("ipcosy-fingerprint="),
-        );
-        if (fpCookie) {
-          fingerprint = fpCookie.split("=")[1];
-        }
-      }
-
-      if (!fingerprint) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-      }
-
-      // Find the guest user by fingerprint
-      const guestUser = await prisma.user.findUnique({
-        where: { fingerprint: fingerprint },
-        select: { id: true },
-      });
-
+      // Guests are found only by their signed, server-issued cookie.
+      const guestUser = await findGuest(req);
       if (!guestUser) {
         return NextResponse.json([]); // No chats for new guest
       }
-
       userId = guestUser.id;
     }
 
