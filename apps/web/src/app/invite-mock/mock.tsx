@@ -10,6 +10,8 @@ if (typeof window !== "undefined" && !(window as unknown as { __mock?: boolean }
   const real = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("/api/auth/session") && p.get("state") === "in")
+      return new Response(JSON.stringify({ user: { name: "Test User", email: "test@example.com" }, expires: "2099-01-01T00:00:00.000Z" }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (url.includes("/api/groups/join-via-link"))
       return new Response(JSON.stringify({ error: "You are blocked from this group" }), { status: 403, headers: { "Content-Type": "application/json" } });
     return real(input, init);
