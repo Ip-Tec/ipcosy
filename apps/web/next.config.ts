@@ -22,7 +22,12 @@ const nextConfig: NextConfig = {
     ],
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    // Mock branch only: let the layout-check page frame the Premium mock (same site).
+    const frameable = securityHeaders.filter((h) => h.key !== "X-Frame-Options" && h.key !== "Content-Security-Policy").concat({ key: "X-Frame-Options", value: "SAMEORIGIN" });
+    return [
+      { source: "/((?!premium-mock).*)", headers: securityHeaders },
+      { source: "/premium-mock", headers: frameable },
+    ];
   },
 };
 
