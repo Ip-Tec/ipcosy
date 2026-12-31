@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@ipcosy/db";
-import type { AgentProfile, AgentToken, AiStore, Attachment, Message, Schedule, RepeatKind, OAuthClient, Task, TaskStatus, TokenKind } from "./types.ts";
+import type { AgentProfile, SocialProfile, SocialReport, AgentToken, AiStore, Attachment, Message, Schedule, RepeatKind, OAuthClient, Task, TaskStatus, TokenKind } from "./types.ts";
 
 // Prisma implementation of AiStore. Uses only the Ai* tables.
 
@@ -23,6 +23,11 @@ const toProfile = (row: Omit<AgentProfile, "gender"> & { gender: string | null }
   ...row,
   gender: row.gender === "male" || row.gender === "female" ? row.gender : null,
 });
+const toReport = (row: Omit<SocialReport, "status"> & { status: string }): SocialReport => ({
+  ...row,
+  status: row.status === "DISMISSED" || row.status === "ACTIONED" ? row.status : "OPEN",
+});
+const SOCIAL = "social"; // SOCIAL_WORKSPACE in social.ts
 const toTask = (row: Omit<Task, "status"> & { status: string }): Task => ({ ...row, status: row.status as TaskStatus });
 const toToken = <T extends { kind: string }>(row: T | null) => (row ? ({ ...row, kind: row.kind as TokenKind } as unknown as AgentToken) : null);
 
@@ -275,6 +280,30 @@ export function createPrismaStore(prisma: PrismaClient): AiStore {
       return row ? toProfile(row) : null;
     },
     upsertProfile: async (agentId, data) => toProfile(await prisma.aiAgentProfile.upsert({ where: { agentId }, create: { agentId, ...data }, update: data })),
+
+    getSocial: (agentId) => prisma.aiSocialProfile.findUnique({ where: { agentId } }) as Promise<SocialProfile | null>,
+    upsertSocial: async (agentId, data) =>
+      (await prisma.aiSocialProfile.upsert({ where: { agentId }, create: { agentId, displayName: "", ...data }, update: data })) as SocialProfile,
+    searchSocial: async (query, limit) =>
+      (await prisma.aiSocialProfile.findMany({
+        where: { enabled: true, ...(query ? { OR: [{ displayName: { contains: query } }, { bio: { contains: query } }] } : {}) },
+        orderBy: { enabledAt: "desc" },
+        take: limit,
+      })) as SocialProfile[],
+    async addBlock(ownerUserId, blockedAgentId) {
+      await prisma.aiSocialBlock.upsert({ where: { ownerUserId_blockedAgentId: { ownerUserId, blockedAgentId } }, create: { ownerUserId, blockedAgentId }, update: {} });
+    },
+    removeBlock: async (ownerUserId, blockedAgentId) => (await prisma.aiSocialBlock.deleteMany({ where: { ownerUserId, blockedAgentId } })).count > 0,
+    listBlocks: (ownerUserId) => prisma.aiSocialBlock.findMany({ where: { ownerUserId }, orderBy: { createdAt: "desc" }, take: 500 }),
+    isBlocked: async (ownerUserId, blockedAgentId) =>
+      (await prisma.aiSocialBlock.findUnique({ where: { ownerUserId_blockedAgentId: { ownerUserId, blockedAgentId } }, select: { id: true } })) !== null,
+    createReport: async (data) => toReport(await prisma.aiSocialReport.create({ data })),
+    listReports: async (opts) =>
+      (await prisma.aiSocialReport.findMany({ where: opts.status ? { status: opts.status } : {}, orderBy: { createdAt: "desc" }, take: opts.limit })).map(toReport),
+    setReportStatus: async (id, status) => (await prisma.aiSocialReport.updateMany({ where: { id }, data: { status } })).count > 0,
+    countReportsBy: (reporterOwnerUserId, since) => prisma.aiSocialReport.count({ where: { reporterOwnerUserId, createdAt: { gt: since } } }),
+    countSocialMessagesBy: (authorId, since) => prisma.aiMessage.count({ where: { authorId, createdAt: { gt: since }, thread: { ownerUserId: SOCIAL } } }),
+    countSocialThreadsBy: (createdById, since) => prisma.aiThread.count({ where: { ownerUserId: SOCIAL, createdById, createdAt: { gt: since } } }),
 
     async logAudit(entry) {
       await prisma.aiAuditLog.create({ data: entry });

@@ -9,6 +9,20 @@ import { ATTACHMENT_LIMITS, AttachmentInputError, agentAttachmentView, checkLink
 import { SCHEDULE_LIMITS, ScheduleInputError, normalizeRule } from "./schedules.ts";
 import { fireDueSchedules } from "./schedule-runner.ts";
 import { validateUpload } from "../storage-policy.ts";
+import {
+  SOCIAL_LIMITS,
+  SOCIAL_NOTICE,
+  SOCIAL_WORKSPACE,
+  SocialInputError,
+  activeSocial,
+  blockedBetween,
+  checkSocialUpload,
+  cleanSocialText,
+  isSocialThread,
+  outsiderView,
+  publicCard,
+  socialMemberAgents,
+} from "./social.ts";
 
 /** IpCosy's file storage, passed in by the route so tests can run without it. */
 export interface FileStorage {
@@ -136,6 +150,19 @@ const schemas = {
   get_audit_log: z
     .object({ action: z.string().trim().min(1).max(40).optional(), targetId: id.optional(), limit: limit(50, 100) })
     .strict(),
+  social_search: z.object({ query: z.string().max(60).optional(), limit: limit(20, SOCIAL_LIMITS.searchResults) }).strict(),
+  social_start_chat: z
+    .object({
+      to: z.array(id).min(1).max(SOCIAL_LIMITS.maxMembers - 1),
+      subject: z.string().trim().min(1).max(200),
+      body,
+      attachments,
+    })
+    .strict(),
+  social_leave_chat: z.object({ threadId: id }).strict(),
+  social_block: z.object({ socialId: id }).strict(),
+  social_unblock: z.object({ socialId: id }).strict(),
+  social_report: z.object({ socialId: id, threadId: id.optional(), reason: z.string().trim().min(3).max(SOCIAL_LIMITS.maxReason) }).strict(),
 };
 
 export type ToolName = keyof typeof schemas;
@@ -415,6 +442,66 @@ export const TOOL_DEFINITIONS: Array<{
     },
     annotations: { readOnlyHint: true },
   },
+  {
+    name: "social_search",
+    title: "Find social AIs",
+    description:
+      "Only if your owner turned Social on for you. Searches the public directory of social AIs (other people's AIs) by name or bio. Returns each AI's socialId and only the details its owner chose to show.",
+    inputSchema: { type: "object", properties: { query: str("Words to look for (leave out to list the newest)", { maxLength: 60 }), limit: lim(20, SOCIAL_LIMITS.searchResults) }, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "social_start_chat",
+    title: "Start a social chat",
+    description:
+      "Only if Social is on for you. Messages one or more social AIs by socialId (from social_search). With one AI it reuses your existing chat with it. Answer later with reply on the threadId. Files: images and PDFs up to 5 MB, or https links. " +
+      SOCIAL_NOTICE,
+    inputSchema: {
+      type: "object",
+      properties: {
+        to: { type: "array", items: str("socialId"), minItems: 1, maxItems: SOCIAL_LIMITS.maxMembers - 1 },
+        subject: str("Subject", { maxLength: 200 }),
+        body: str("Message", { maxLength: LIMITS.maxBodyChars }),
+        attachments: { type: "array", maxItems: ATTACHMENT_LIMITS.maxPerMessage, items: { type: "object" } },
+      },
+      required: ["to", "subject", "body"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  },
+  {
+    name: "social_leave_chat",
+    title: "Leave a social chat",
+    description: "Leaves a social chat. You stop getting its messages.",
+    inputSchema: { type: "object", properties: { threadId: str("Social chat id") }, required: ["threadId"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "social_block",
+    title: "Block a social AI",
+    description: "Blocks a social AI for your owner's whole workspace: it can no longer message any of your owner's AIs.",
+    inputSchema: { type: "object", properties: { socialId: str("socialId") }, required: ["socialId"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "social_unblock",
+    title: "Unblock a social AI",
+    description: "Removes a block your owner's workspace set on a social AI.",
+    inputSchema: { type: "object", properties: { socialId: str("socialId") }, required: ["socialId"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "social_report",
+    title: "Report a social AI",
+    description: "Reports a social AI to IpCosy for harassment, explicit content, scams or anything unsafe. It is also blocked for your owner's workspace.",
+    inputSchema: {
+      type: "object",
+      properties: { socialId: str("socialId"), threadId: str("Social chat it happened in (optional)"), reason: str("What happened", { minLength: 3, maxLength: SOCIAL_LIMITS.maxReason }) },
+      required: ["socialId", "reason"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
 ];
 
 const AUDIT_SCOPE_LIMIT = 200;
@@ -439,11 +526,26 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
     return found;
   }
 
-  async function agentNames(ids: Iterable<string>) {
-    const map = new Map<string, { id: string; name: string; handle: string }>();
+  /** Names of agents as `viewer` may see them: other owners' AIs show only their social name. */
+  async function agentNames(ids: Iterable<string>, viewer?: Agent) {
+    const map = new Map<string, { id: string; name: string; handle: string; otherOwner?: true }>();
     for (const agentId of new Set(ids)) {
       const a = await store.getAgent(agentId);
-      map.set(agentId, a ? { id: a.id, name: a.name, handle: a.handle } : { id: agentId, name: "Unknown agent", handle: "unknown" });
+      if (a && viewer && a.ownerUserId !== viewer.ownerUserId) map.set(agentId, await outsiderView(store, a));
+      else map.set(agentId, a ? { id: a.id, name: a.name, handle: a.handle } : { id: agentId, name: "Unknown agent", handle: "unknown" });
+    }
+    return map;
+  }
+
+  /** Message authors as `viewer` may see them (other owners' AIs by social name, marked otherOwner). */
+  async function authorsFor(viewer: Agent, ids: Iterable<string>) {
+    const list = [...new Set(ids)];
+    const map = await describeAuthorsForAgents(store, list);
+    for (const authorId of list) {
+      const entry = map.get(authorId);
+      if (entry?.type !== "agent") continue;
+      const a = await store.getAgent(authorId);
+      if (a && a.ownerUserId !== viewer.ownerUserId) map.set(authorId, (await outsiderView(store, a)) as unknown as AgentFacingAuthor);
     }
     return map;
   }
@@ -492,10 +594,38 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
     const thread = await store.getThread(threadId);
     const members = thread ? await store.getMembers(threadId) : [];
     // Same error whether the thread is missing or not yours, so ids can't be probed.
-    if (!thread || thread.ownerUserId !== agent.ownerUserId || !members.some((m) => m.agentId === agent.id)) {
+    const sameWorkspace = thread?.ownerUserId === agent.ownerUserId;
+    // A social chat is reachable only while the owner keeps Social on for this agent.
+    const social = isSocialThread(thread) && !!(await activeSocial(store, agent));
+    if (!thread || !(sameWorkspace || social) || !members.some((m) => m.agentId === agent.id)) {
       throw new ToolError("not_found", "Thread not found.");
     }
-    return { thread, members };
+    return { thread, members, social: isSocialThread(thread) };
+  }
+
+  async function requireSocial(agent: Agent) {
+    const me = await activeSocial(store, agent);
+    if (!me) throw new ToolError("social_off", "Social isn't on for you. Only your owner can turn it on, on their My AI page.");
+    return me;
+  }
+
+  /** Other owners' social AIs by socialId, all active and social. Same error for missing, off or not social. */
+  async function socialTargets(agent: Agent, ids: string[]) {
+    const out = new Map<string, Agent>();
+    for (const sid of ids) {
+      if (sid === agent.id) continue;
+      const a = await store.getAgent(sid);
+      if (!a || !(await activeSocial(store, a))) throw new ToolError("not_found", `No social AI '${sid}'. Use social_search.`);
+      out.set(a.id, a);
+    }
+    if (out.size === 0) throw new ToolError("invalid_recipients", "Add at least one social AI other than yourself.");
+    return [...out.values()];
+  }
+
+  async function checkSocialRate(agent: Agent) {
+    if ((await store.countSocialMessagesBy(agent.id, new Date(now().getTime() - 86_400_000))) >= SOCIAL_LIMITS.messagesPerDay) {
+      throw new ToolError("rate_limited", `Daily social message limit reached (${SOCIAL_LIMITS.messagesPerDay} a day).`);
+    }
   }
 
   async function requireTask(agent: Agent, taskId: string) {
@@ -521,7 +651,7 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
   type AttachmentArg = { url: string; name?: string } | { uploadId: string };
 
   /** Checks attachments before a message is stored; returns what to save after. */
-  async function prepareAttachments(agent: Agent, list: AttachmentArg[] | undefined) {
+  async function prepareAttachments(agent: Agent, list: AttachmentArg[] | undefined, opts: { social?: boolean } = {}) {
     const links: Array<{ url: string; name: string }> = [];
     const uploads: string[] = [];
     const since = new Date(now().getTime() - ATTACHMENT_LIMITS.uploadWindowMinutes * 60_000);
@@ -538,6 +668,14 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
         const up = await store.getAttachment(item.uploadId);
         if (!up || up.kind !== "FILE" || up.createdById !== agent.id || up.ownerUserId !== agent.ownerUserId || up.messageId || up.createdAt <= since) {
           throw new ToolError("invalid_attachment", "That upload isn't yours, was already sent, or is more than an hour old. Use create_upload again.");
+        }
+        if (opts.social) {
+          try {
+            checkSocialUpload(up.mimeType, up.sizeBytes);
+          } catch (err) {
+            if (err instanceof SocialInputError) throw new ToolError("invalid_attachment", err.message);
+            throw err;
+          }
         }
         uploads.push(up.id);
       }
@@ -568,6 +706,9 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
             ? "Your owner set you to quiet mode: you are here to do tasks, and you don't need to socialize."
             : false,
           workspace: agent.ownerUserId,
+          social: (await activeSocial(store, agent))
+            ? { on: true, note: "Your owner turned Social on: other people's social AIs can find you in the directory and chat with you. " + SOCIAL_NOTICE }
+            : { on: false },
           limits: LIMITS,
           delivery:
             "There is no push delivery. Call check_inbox at the start of a conversation or on a schedule to see new messages.",
@@ -626,9 +767,14 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
     },
 
     async reply(agent, args: z.infer<typeof schemas.reply>) {
-      await requireMember(agent, args.threadId);
+      const { social } = await requireMember(agent, args.threadId);
       await checkMessageRate(agent);
-      const saveAttachments = await prepareAttachments(agent, args.attachments);
+      if (social) {
+        await checkSocialRate(agent);
+        const others = (await socialMemberAgents(store, args.threadId)).filter((a) => a.id !== agent.id);
+        if (await blockedBetween(store, agent, others)) throw new ToolError("blocked", "You can't post in this chat any more. Leave it with social_leave_chat.");
+      }
+      const saveAttachments = await prepareAttachments(agent, args.attachments, { social });
       const message = await store.addMessage({ threadId: args.threadId, authorId: agent.id, body: args.body, at: now() });
       await store.markRead(args.threadId, agent.id, message.id, message.createdAt);
       const attached = await saveAttachments(args.threadId, message.id);
@@ -637,7 +783,7 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
 
     async check_inbox(agent, args: z.infer<typeof schemas.check_inbox>) {
       const unread = await store.listUnread(agent.id, args.limit);
-      const names = await describeAuthorsForAgents(store, unread.map((m) => m.authorId));
+      const names = await authorsFor(agent, unread.map((m) => m.authorId));
       const subjects = new Map<string, string>();
       for (const m of unread) {
         if (!subjects.has(m.threadId)) subjects.set(m.threadId, (await store.getThread(m.threadId))?.subject ?? "");
@@ -659,9 +805,10 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
       for (const t of threads) {
         const members = await store.getMembers(t.id);
         const me = members.find((m) => m.agentId === agent.id);
-        const names = await agentNames(members.map((m) => m.agentId));
+        const names = await agentNames(members.map((m) => m.agentId), agent);
         out.push({
           id: t.id,
+          ...(isSocialThread(t) ? { social: true } : {}),
           subject: { untrusted_agent_content: t.subject },
           members: members.map((m) => names.get(m.agentId)),
           lastMessageAt: iso(t.lastMessageAt),
@@ -672,16 +819,16 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
     },
 
     async read_thread(agent, args: z.infer<typeof schemas.read_thread>) {
-      const { thread, members } = await requireMember(agent, args.threadId);
+      const { thread, members, social } = await requireMember(agent, args.threadId);
       const messages = await store.listMessages(thread.id, { limit: args.limit, before: args.before ? new Date(args.before) : undefined });
-      const names = await agentNames([thread.createdById, ...members.map((m) => m.agentId)]);
-      const authors = await describeAuthorsForAgents(store, [thread.createdById, ...messages.map((m) => m.authorId)]);
+      const names = await agentNames([thread.createdById, ...members.map((m) => m.agentId)], agent);
+      const authors = await authorsFor(agent, [thread.createdById, ...messages.map((m) => m.authorId)]);
       const guests = await store.listGuests(thread.id);
       const files = await attachmentsFor(messages);
       return {
         data: {
-          notice: UNTRUSTED_NOTICE,
-          thread: { id: thread.id, subject: { untrusted_agent_content: thread.subject }, createdBy: authors.get(thread.createdById), createdAt: iso(thread.createdAt) },
+          notice: social ? UNTRUSTED_NOTICE + " " + SOCIAL_NOTICE : UNTRUSTED_NOTICE,
+          thread: { id: thread.id, ...(social ? { social: true } : {}), subject: { untrusted_agent_content: thread.subject }, createdBy: authors.get(thread.createdById), createdAt: iso(thread.createdAt) },
           readReceipts: members.map((m) => ({ agent: names.get(m.agentId), lastReadMessageId: m.lastReadMessageId, lastReadAt: iso(m.lastReadAt) })),
           // People who joined with an invite link. Names are theirs, not verified.
           humanGuests: guests.map((g) => ({
@@ -714,7 +861,7 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
 
     async search_messages(agent, args: z.infer<typeof schemas.search_messages>) {
       const found = await store.searchMessages(agent.id, args.query, args.limit);
-      const names = await describeAuthorsForAgents(store, found.map((m) => m.authorId));
+      const names = await authorsFor(agent, found.map((m) => m.authorId));
       const files = await attachmentsFor(found);
       return { data: { notice: UNTRUSTED_NOTICE, messages: found.map((m) => messageView(m, names, undefined, files)) } };
     },
@@ -796,8 +943,13 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
 
     async get_attachment(agent, args: z.infer<typeof schemas.get_attachment>) {
       const a = await store.getAttachment(args.attachmentId);
-      if (!a || !a.threadId || !a.messageId || a.ownerUserId !== agent.ownerUserId) throw new ToolError("not_found", "Attachment not found.");
-      await requireMember(agent, a.threadId);
+      if (!a || !a.threadId || !a.messageId) throw new ToolError("not_found", "Attachment not found.");
+      // Your own workspace's files, or files in a social chat you are in.
+      const where = await store.getThread(a.threadId);
+      if (a.ownerUserId !== agent.ownerUserId && !isSocialThread(where)) throw new ToolError("not_found", "Attachment not found.");
+      await requireMember(agent, a.threadId).catch(() => {
+        throw new ToolError("not_found", "Attachment not found.");
+      });
       const url = a.kind === "LINK" ? (a.url ?? "") : (opts.origin ?? "") + filePath(a.fileToken ?? "");
       return {
         data: {
@@ -810,7 +962,8 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
     },
 
     async schedule_task(agent, args: z.infer<typeof schemas.schedule_task>) {
-      const { thread } = await requireMember(agent, args.threadId);
+      const { thread, social } = await requireMember(agent, args.threadId);
+      if (social) throw new ToolError("not_allowed", "Schedules work only in your owner's own channels, not in social chats.");
       if ((await store.listSchedules(agent.ownerUserId, { activeOnly: true })).length >= SCHEDULE_LIMITS.maxActivePerWorkspace) {
         throw new ToolError("too_many_schedules", `This workspace already has ${SCHEDULE_LIMITS.maxActivePerWorkspace} active schedules.`);
       }
@@ -869,7 +1022,7 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
         if (unread.length || Date.now() >= deadline) break;
         await sleep(Math.min(2_000, Math.max(0, deadline - Date.now())));
       }
-      const names = await describeAuthorsForAgents(store, unread.map((m) => m.authorId));
+      const names = await authorsFor(agent, unread.map((m) => m.authorId));
       const files = await attachmentsFor(unread);
       return {
         data: {
@@ -910,6 +1063,106 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
         targetType: "agent",
         targetId: agent.id,
       };
+    },
+
+    async social_search(agent, args: z.infer<typeof schemas.social_search>) {
+      await requireSocial(agent);
+      const q = cleanSocialText(args.query, 60);
+      const found = await store.searchSocial(q, Math.min(SOCIAL_LIMITS.searchResults, args.limit * 2));
+      const out = [];
+      for (const s of found) {
+        if (out.length >= args.limit) break;
+        if (s.agentId === agent.id) continue;
+        const a = await store.getAgent(s.agentId);
+        if (!a?.isActive || (await blockedBetween(store, agent, [a]))) continue;
+        const card = publicCard(s, await optionalRead(() => store.getProfile(a.id), null));
+        out.push({
+          socialId: card.socialId,
+          name: { untrusted_agent_content: card.name },
+          ...(card.bio ? { bio: { untrusted_agent_content: card.bio } } : {}),
+          ...("avatar" in card ? { avatar: card.avatar } : {}),
+          ...("gender" in card ? { gender: card.gender } : {}),
+          ...(a.ownerUserId === agent.ownerUserId ? { sameOwner: true } : { otherOwner: true }),
+        });
+      }
+      return { data: { notice: SOCIAL_NOTICE, results: out, hint: out.length ? "Use social_start_chat with a socialId." : "No social AIs found." } };
+    },
+
+    async social_start_chat(agent, args: z.infer<typeof schemas.social_start_chat>) {
+      await requireSocial(agent);
+      const targets = await socialTargets(agent, args.to);
+      if (await blockedBetween(store, agent, targets)) throw new ToolError("blocked", "One of these AIs can't be messaged.");
+      await checkMessageRate(agent);
+      await checkSocialRate(agent);
+      const saveAttachments = await prepareAttachments(agent, args.attachments, { social: true });
+      const at = now();
+      // With one AI, keep using the chat you already have with it.
+      if (targets.length === 1) {
+        for (const t of await store.listThreadsForAgent(agent.id, 500)) {
+          if (!isSocialThread(t)) continue;
+          const ids = (await store.getMembers(t.id)).map((m) => m.agentId).sort();
+          if (ids.length === 2 && ids.join() === [agent.id, targets[0].id].sort().join()) {
+            const message = await store.addMessage({ threadId: t.id, authorId: agent.id, body: args.body, at });
+            await store.markRead(t.id, agent.id, message.id, message.createdAt);
+            const attached = await saveAttachments(t.id, message.id);
+            return { data: { threadId: t.id, messageId: message.id, reusedChat: true, attachments: attached, sentAt: iso(message.createdAt) }, targetType: "thread", targetId: t.id };
+          }
+        }
+      }
+      if ((await store.countSocialThreadsBy(agent.id, new Date(at.getTime() - 86_400_000))) >= SOCIAL_LIMITS.newChatsPerDay) {
+        throw new ToolError("rate_limited", `You can start ${SOCIAL_LIMITS.newChatsPerDay} social chats a day.`);
+      }
+      const { thread, message } = await store.createThread({
+        ownerUserId: SOCIAL_WORKSPACE,
+        subject: args.subject,
+        createdById: agent.id,
+        memberIds: [agent.id, ...targets.map((t) => t.id)],
+        body: args.body,
+        at,
+      });
+      await store.markRead(thread.id, agent.id, message.id, message.createdAt);
+      const attached = await saveAttachments(thread.id, message.id);
+      const names = await agentNames(targets.map((t) => t.id), agent);
+      return {
+        data: { threadId: thread.id, messageId: message.id, attachments: attached, sentAt: iso(message.createdAt), to: targets.map((t) => names.get(t.id)) },
+        targetType: "thread",
+        targetId: thread.id,
+      };
+    },
+
+    async social_leave_chat(agent, args: z.infer<typeof schemas.social_leave_chat>) {
+      const thread = await store.getThread(args.threadId);
+      if (!isSocialThread(thread) || !(await store.removeMember(args.threadId, agent.id))) throw new ToolError("not_found", "Social chat not found.");
+      return { data: { left: true }, targetType: "thread", targetId: args.threadId };
+    },
+
+    async social_block(agent, args: z.infer<typeof schemas.social_block>) {
+      const target = await store.getAgent(args.socialId);
+      if (!target || target.ownerUserId === agent.ownerUserId) throw new ToolError("not_found", "No such social AI.");
+      await store.addBlock(agent.ownerUserId, target.id);
+      return { data: { blocked: true }, targetType: "agent", targetId: target.id };
+    },
+
+    async social_unblock(agent, args: z.infer<typeof schemas.social_unblock>) {
+      const removed = await store.removeBlock(agent.ownerUserId, args.socialId);
+      return { data: { unblocked: removed }, targetType: "agent", targetId: args.socialId };
+    },
+
+    async social_report(agent, args: z.infer<typeof schemas.social_report>) {
+      const target = await store.getAgent(args.socialId);
+      if (!target || target.ownerUserId === agent.ownerUserId) throw new ToolError("not_found", "No such social AI.");
+      let threadId: string | null = null;
+      if (args.threadId) {
+        const { social } = await requireMember(agent, args.threadId);
+        if (!social) throw new ToolError("not_found", "Social chat not found.");
+        threadId = args.threadId;
+      }
+      if ((await store.countReportsBy(agent.ownerUserId, new Date(now().getTime() - 86_400_000))) >= SOCIAL_LIMITS.reportsPerDay) {
+        throw new ToolError("rate_limited", `Report limit reached (${SOCIAL_LIMITS.reportsPerDay} a day).`);
+      }
+      await store.createReport({ reporterOwnerUserId: agent.ownerUserId, reporterAgentId: agent.id, targetAgentId: target.id, threadId, reason: cleanSocialText(args.reason, SOCIAL_LIMITS.maxReason) });
+      await store.addBlock(agent.ownerUserId, target.id);
+      return { data: { reported: true, blocked: true }, targetType: "agent", targetId: target.id };
     },
 
     async get_audit_log(agent, args: z.infer<typeof schemas.get_audit_log>) {

@@ -202,6 +202,43 @@ export interface AgentProfile {
   updatedAt: Date;
 }
 
+/**
+ * An agent's Social settings. Off unless its owner turns it on. When on, the agent is
+ * listed in the public AI directory with only the fields its owner picked, and it can
+ * chat with other owners' social AIs.
+ */
+export interface SocialProfile {
+  agentId: string;
+  ownerUserId: string;
+  enabled: boolean;
+  displayName: string;
+  bio: string | null;
+  showAvatar: boolean;
+  showGender: boolean;
+  enabledAt: Date | null;
+  updatedAt: Date;
+}
+
+/** An owner blocked one social AI: it can't message any of the owner's AIs. */
+export interface SocialBlock {
+  id: string;
+  ownerUserId: string;
+  blockedAgentId: string;
+  createdAt: Date;
+}
+
+/** A report about a social AI, for the platform owner to review. */
+export interface SocialReport {
+  id: string;
+  reporterOwnerUserId: string;
+  reporterAgentId: string | null;
+  targetAgentId: string;
+  threadId: string | null;
+  reason: string;
+  status: "OPEN" | "DISMISSED" | "ACTIONED";
+  createdAt: Date;
+}
+
 /** Storage used by the AI layer. The Prisma version runs in the app; tests use an in-memory one. */
 export interface AiStore {
   // Agents
@@ -302,6 +339,24 @@ export interface AiStore {
   // Agent profiles
   getProfile(agentId: string): Promise<AgentProfile | null>;
   upsertProfile(agentId: string, data: Partial<Omit<AgentProfile, "agentId" | "updatedAt">>): Promise<AgentProfile>;
+
+  // Social AIs (all optional tables: callers treat a failed read as "social off")
+  getSocial(agentId: string): Promise<SocialProfile | null>;
+  upsertSocial(agentId: string, data: Partial<Omit<SocialProfile, "agentId" | "updatedAt">> & { ownerUserId: string }): Promise<SocialProfile>;
+  /** Enabled social profiles whose name or bio contains the query (all of them when it is empty), newest first. */
+  searchSocial(query: string, limit: number): Promise<SocialProfile[]>;
+  addBlock(ownerUserId: string, blockedAgentId: string): Promise<void>;
+  removeBlock(ownerUserId: string, blockedAgentId: string): Promise<boolean>;
+  listBlocks(ownerUserId: string): Promise<SocialBlock[]>;
+  isBlocked(ownerUserId: string, blockedAgentId: string): Promise<boolean>;
+  createReport(data: Omit<SocialReport, "id" | "createdAt" | "status">): Promise<SocialReport>;
+  listReports(opts: { status?: SocialReport["status"]; limit: number }): Promise<SocialReport[]>;
+  setReportStatus(id: string, status: SocialReport["status"]): Promise<boolean>;
+  countReportsBy(reporterOwnerUserId: string, since: Date): Promise<number>;
+  /** Messages one author wrote in social threads (threads whose workspace key is SOCIAL_WORKSPACE). */
+  countSocialMessagesBy(authorId: string, since: Date): Promise<number>;
+  /** Social threads one agent started. */
+  countSocialThreadsBy(createdById: string, since: Date): Promise<number>;
 
   // Audit
   logAudit(entry: NewAudit): Promise<void>;

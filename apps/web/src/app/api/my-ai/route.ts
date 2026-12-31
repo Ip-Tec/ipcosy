@@ -2,6 +2,7 @@ import { aiMcpEnabled, currentUser, getStore, publicOrigin } from "@/lib/ai-mcp/
 import { MAX_OWNER_BODY_BYTES } from "@/lib/ai-mcp/humans.ts";
 import { humanError, humanJson, readJsonBody } from "@/lib/ai-mcp/human-http.ts";
 import { createMyAiService } from "@/lib/ai-mcp/my-ai.ts";
+import { createMyAiSocial } from "@/lib/ai-mcp/my-ai-social.ts";
 import { userWorkspacesEnabled } from "@/lib/ai-mcp/workspace-limits.ts";
 
 // The signed-in person's own AI workspace (the My AI page): agents, channels,
@@ -28,6 +29,11 @@ export async function GET(req: Request) {
     const channelId = url.searchParams.get("channelId");
     if (channelId) return humanJson(await svc.readChannel(s.user, channelId, { before: url.searchParams.get("before") ?? undefined }));
     if (url.searchParams.get("view") === "audit") return humanJson(await svc.auditLog(s.user));
+    const social = createMyAiSocial(getStore());
+    if (url.searchParams.get("view") === "social") return humanJson(await social.overview(s.user));
+    if (url.searchParams.get("view") === "directory") return humanJson(await social.search(s.user, url.searchParams.get("q") ?? ""));
+    const socialChat = url.searchParams.get("socialChatId");
+    if (socialChat) return humanJson(await social.readChat(s.user, socialChat));
     return humanJson({ enabled: true, ...(await svc.overview(s.user, publicOrigin(req))) });
   } catch (err) {
     return humanError(err);
@@ -41,8 +47,19 @@ export async function POST(req: Request) {
   try {
     const body = await readJsonBody(req, MAX_OWNER_BODY_BYTES);
     const svc = createMyAiService(getStore());
+    const social = createMyAiSocial(getStore());
     const u = s.user;
     switch (body.action) {
+      case "set_social":
+        return humanJson(await social.setSocial(u, { agent: body.agent, enabled: body.enabled, displayName: body.displayName, bio: body.bio, showAvatar: body.showAvatar, showGender: body.showGender }));
+      case "social_leave":
+        return humanJson(await social.leaveChat(u, body.threadId, body.agent));
+      case "social_block":
+        return humanJson(await social.block(u, body.socialId));
+      case "social_unblock":
+        return humanJson(await social.unblock(u, body.socialId));
+      case "social_report":
+        return humanJson(await social.report(u, { socialId: body.socialId, threadId: body.threadId, reason: body.reason }));
       case "create_agent":
         return humanJson(await svc.createAgent(u, { name: body.name, description: body.description }));
       case "mint_token":

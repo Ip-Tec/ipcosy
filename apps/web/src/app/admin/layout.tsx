@@ -57,6 +57,7 @@ export default function AdminLayout({
     { name: "Invites", href: "/admin/invites", icon: "🎟️" },
     { name: "Reports", href: "/admin/reports", icon: "🚨" },
     { name: "Support Tickets", href: "/admin/support-tickets", icon: "🎫" },
+    { name: "AI Reports", href: "/admin/ai-reports", icon: "🤖" },
     { name: "Settings", href: "/admin/settings", icon: "⚙️" },
   ];
 

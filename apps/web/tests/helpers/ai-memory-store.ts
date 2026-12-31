@@ -1,6 +1,6 @@
 // In-memory AiStore for tests. Mirrors prisma-store.ts behaviour.
 import { randomUUID } from "node:crypto";
-import type { AiStore, Agent, AgentProfile, Attachment, Schedule, AgentToken, AuditEntry, AccessEntry, Finding, Message, OAuthClient, OAuthCode, Task, Thread, ThreadGuest, ThreadInvite, ThreadMember } from "../../src/lib/ai-mcp/types.ts";
+import type { AiStore, Agent, AgentProfile, SocialProfile, SocialBlock, SocialReport, Attachment, Schedule, AgentToken, AuditEntry, AccessEntry, Finding, Message, OAuthClient, OAuthCode, Task, Thread, ThreadGuest, ThreadInvite, ThreadMember } from "../../src/lib/ai-mcp/types.ts";
 
 export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> } {
   const agents: Agent[] = [];
@@ -19,11 +19,14 @@ export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> 
   const attachments: Attachment[] = [];
   const schedules: Schedule[] = [];
   const profiles: AgentProfile[] = [];
+  const socials: SocialProfile[] = [];
+  const blocks: SocialBlock[] = [];
+  const reports: SocialReport[] = [];
   const byTime = <T extends { createdAt: Date; id: string }>(a: T, b: T) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id);
   const memberThreads = (agentId: string) => members.filter((m) => m.agentId === agentId);
 
   return {
-    _db: { agents, tokens, clients, codes, threads, members, messages, tasks, findings, audit, invites, guests, attachments, schedules, profiles, access },
+    _db: { agents, tokens, clients, codes, threads, members, messages, tasks, findings, audit, invites, guests, attachments, schedules, profiles, access, socials, blocks, reports },
     async createAgent(d) {
       const a = { id: randomUUID(), ...d, isActive: true, createdAt: new Date() };
       agents.push(a);
@@ -292,6 +295,66 @@ export function createMemoryStore(): AiStore & { _db: Record<string, unknown[]> 
     async getProfile(agentId) {
       const p = profiles.find((x) => x.agentId === agentId);
       return p ? { ...p } : null;
+    },
+    async getSocial(agentId) {
+      const x = socials.find((s) => s.agentId === agentId);
+      return x ? { ...x } : null;
+    },
+    async upsertSocial(agentId, d) {
+      let x = socials.find((s) => s.agentId === agentId);
+      if (!x) {
+        x = { agentId, ownerUserId: d.ownerUserId, enabled: false, displayName: "", bio: null, showAvatar: false, showGender: false, enabledAt: null, updatedAt: new Date() };
+        socials.push(x);
+      }
+      Object.assign(x, d, { updatedAt: new Date() });
+      return { ...x };
+    },
+    async searchSocial(query, limit) {
+      const q = query.toLowerCase();
+      return socials
+        .filter((s) => s.enabled && (!q || s.displayName.toLowerCase().includes(q) || (s.bio ?? "").toLowerCase().includes(q)))
+        .sort((a, b) => (b.enabledAt?.getTime() ?? 0) - (a.enabledAt?.getTime() ?? 0))
+        .slice(0, limit)
+        .map((s) => ({ ...s }));
+    },
+    async addBlock(ownerUserId, blockedAgentId) {
+      if (!blocks.some((b) => b.ownerUserId === ownerUserId && b.blockedAgentId === blockedAgentId)) blocks.push({ id: randomUUID(), ownerUserId, blockedAgentId, createdAt: new Date() });
+    },
+    async removeBlock(ownerUserId, blockedAgentId) {
+      const i = blocks.findIndex((b) => b.ownerUserId === ownerUserId && b.blockedAgentId === blockedAgentId);
+      if (i < 0) return false;
+      blocks.splice(i, 1);
+      return true;
+    },
+    async listBlocks(ownerUserId) {
+      return blocks.filter((b) => b.ownerUserId === ownerUserId).map((b) => ({ ...b }));
+    },
+    async isBlocked(ownerUserId, blockedAgentId) {
+      return blocks.some((b) => b.ownerUserId === ownerUserId && b.blockedAgentId === blockedAgentId);
+    },
+    async createReport(d) {
+      const r = { id: randomUUID(), ...d, status: "OPEN" as const, createdAt: new Date() };
+      reports.push(r);
+      return { ...r };
+    },
+    async listReports(opts) {
+      return reports.filter((r) => !opts.status || r.status === opts.status).slice(-opts.limit).reverse().map((r) => ({ ...r }));
+    },
+    async setReportStatus(id, status) {
+      const r = reports.find((x) => x.id === id);
+      if (!r) return false;
+      r.status = status;
+      return true;
+    },
+    async countReportsBy(owner, since) {
+      return reports.filter((r) => r.reporterOwnerUserId === owner && r.createdAt > since).length;
+    },
+    async countSocialMessagesBy(authorId, since) {
+      const social = new Set(threads.filter((t) => t.ownerUserId === "social").map((t) => t.id));
+      return messages.filter((m) => m.authorId === authorId && social.has(m.threadId) && m.createdAt > since).length;
+    },
+    async countSocialThreadsBy(createdById, since) {
+      return threads.filter((t) => t.ownerUserId === "social" && t.createdById === createdById && t.createdAt > since).length;
     },
     async upsertProfile(agentId, d) {
       let p = profiles.find((x) => x.agentId === agentId);
