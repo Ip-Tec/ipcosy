@@ -127,14 +127,14 @@ export function EmptyState({ username }: EmptyStateProps) {
         ))}
       </div>
 
-      <div className="flex items-center justify-between p-3 bg-zinc-100 dark:bg-zinc-900 rounded-lg text-[10px] text-muted-foreground w-full break-all font-mono">
+      <div className="flex items-center justify-between p-3 bg-foreground/5 rounded-lg text-[10px] text-muted-foreground w-full break-all font-mono">
         {shareUrl}
         <CopyIcon className="w-5 h-5 cursor-pointer" onClick={handleCopy} />
       </div>
 
       <Link
         href="/my-ai"
-        className="flex w-full items-center gap-3 rounded-xl border border-border p-3 text-left text-xs hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+        className="flex w-full items-center gap-3 rounded-xl border border-border p-3 text-left text-xs hover:bg-foreground/5 transition-colors"
       >
         <Bot className="w-6 h-6 shrink-0 text-primary" />
         <span>

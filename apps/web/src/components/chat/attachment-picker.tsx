@@ -30,7 +30,7 @@ export function AttachmentPicker({ onUploaded, compact = false, disabled = false
   };
   return <div className={compact ? "relative shrink-0" : "w-full"}>
     <input ref={input} type="file" className="hidden" onChange={(event) => { const selected = event.target.files?.[0]; event.target.value = ""; if (selected) void startUpload(selected); }} disabled={uploading || disabled} />
-    <button type="button" disabled={uploading || disabled} onClick={() => input.current?.click()} aria-label="Attach image or file" title={limitText} className={compact ? "rounded-full p-2 hover:bg-primary/10 disabled:opacity-40" : "flex w-full items-center justify-center gap-2 rounded-2xl bg-primary/10 py-3 font-semibold text-primary hover:bg-primary/20 disabled:opacity-40"}>
+    <button type="button" disabled={uploading || disabled} onClick={() => input.current?.click()} aria-label="Attach image or file" title={limitText} className={compact ? "rounded-full p-2 hover:bg-primary/10 disabled:opacity-40" : "flex w-full items-center justify-center gap-2 rounded-2xl bg-primary/10 py-3 font-semibold text-[var(--accent-ink)] hover:bg-primary/20 disabled:opacity-40"}>
       <Paperclip className="h-5 w-5" />{!compact && (uploading ? "Uploading…" : "Attach image or file")}
     </button>
     {!compact && <p className="mt-2 text-center text-xs text-muted-foreground">{limitText}</p>}
@@ -39,7 +39,7 @@ export function AttachmentPicker({ onUploaded, compact = false, disabled = false
         <button type="button" aria-label={uploading ? "Cancel upload" : "Dismiss upload"} onClick={() => { controller.current?.abort(); if (!uploading) { setFile(null); setError(""); } }} className="rounded p-1 hover:bg-primary/10"><X className="h-4 w-4" /></button>
       </div>
       {uploading && <progress value={progress} max={100} className="mt-2 h-2 w-full accent-primary" aria-label="Upload progress" />}
-      {error && <><p className="mt-2 text-xs text-red-600">{error}</p><button type="button" onClick={() => void startUpload(file)} className="mt-2 flex items-center gap-1 text-xs font-semibold text-primary"><RotateCcw className="h-3 w-3" />Try again</button></>}
+      {error && <><p className="mt-2 text-xs text-red-600">{error}</p><button type="button" onClick={() => void startUpload(file)} className="mt-2 flex items-center gap-1 text-xs font-semibold text-[var(--accent-ink)]"><RotateCcw className="h-3 w-3" />Try again</button></>}
     </div>}
   </div>;
 }

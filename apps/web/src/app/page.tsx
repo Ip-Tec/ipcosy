@@ -446,7 +446,7 @@ function HomeContent() {
   };
 
   if (!hasMounted || status === "loading")
-    return <div className="h-screen bg-background" />;
+    return <div className="h-[100dvh] bg-background" />;
 
   const isViewingOnly =
     searchParams.get("view") === "true" || status === "unauthenticated";
@@ -505,7 +505,7 @@ function HomeContent() {
   // But for now, we'll let ChatView handle the 'selectedChat' if it's passed or derived.
 
   return (
-    <div className="flex h-screen overflow-hidden bg-background text-foreground font-sans">
+    <div className="flex h-[100dvh] overflow-hidden bg-background text-foreground font-sans">
       <OnboardingModal user={user} />
 
       <Sidebar

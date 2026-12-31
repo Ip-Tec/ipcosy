@@ -47,7 +47,7 @@ export function DeleteConfirmationModal({
           </button>
           <button
             onClick={() => setShow(false)}
-            className="cursor-pointer w-full py-5 text-sm font-bold text-muted hover:bg-black/5 dark:hover:bg-white/5 rounded-[1.5rem] transition-colors"
+            className="cursor-pointer w-full py-5 text-sm font-bold text-muted hover:bg-foreground/5 rounded-[1.5rem] transition-colors"
           >
             Go Back
           </button>

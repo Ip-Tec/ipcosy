@@ -330,7 +330,7 @@ export function GroupSettingsModal({
             {selectedChatInfo.participants.map((p: any) => (
               <div
                 key={p.id}
-                className="flex items-center justify-between p-3 rounded-2xl border border-transparent hover:border-border hover:bg-black/5 dark:hover:bg-white/5 transition-all group"
+                className="flex items-center justify-between p-3 rounded-2xl border border-transparent hover:border-border hover:bg-foreground/5 transition-all group"
               >
                 <div className="flex items-center gap-3">
                   <div className="h-10 w-10 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-xs font-black text-primary overflow-hidden shadow-inner">
@@ -461,7 +461,7 @@ export function GroupSettingsModal({
 
         <button
           onClick={() => setShow(false)}
-          className="cursor-pointer w-full py-4 text-sm font-bold bg-background border border-border rounded-2xl hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+          className="cursor-pointer w-full py-4 text-sm font-bold bg-background border border-border rounded-2xl hover:bg-foreground/5 transition-colors"
         >
           Close
         </button>

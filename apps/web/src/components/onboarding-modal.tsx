@@ -65,7 +65,7 @@ export function OnboardingModal({
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-      <div className="bg-white dark:bg-zinc-900 w-full max-w-sm rounded-[2rem] border border-zinc-200 dark:border-zinc-800 p-8 shadow-2xl space-y-6 animate-in zoom-in duration-300">
+      <div className="bg-sidebar text-foreground w-full max-w-sm rounded-[2rem] border border-border p-8 shadow-2xl space-y-6 animate-in zoom-in duration-300">
         <div className="text-center space-y-2">
           <div className="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center mx-auto text-3xl">
             👋
@@ -90,7 +90,7 @@ export function OnboardingModal({
                   e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""),
                 )
               }
-              className="w-full bg-transparent border border-zinc-200 dark:border-zinc-700 rounded-xl px-5 py-4 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all font-mono"
+              className="w-full bg-transparent border border-border rounded-xl px-5 py-4 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all font-mono"
             />
             <p className="text-[10px] text-muted-foreground">
               ipcosy.vercel.app/{username || "..."}
