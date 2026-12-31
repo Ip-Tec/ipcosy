@@ -69,6 +69,14 @@ function HomeContent() {
     if (!history.state?.ipcosyChatOpen) history.pushState({ ...history.state, ipcosyChatOpen: true }, "", window.location.href);
   }, [selectedChat]);
 
+  // Opened from an invite after joining (/?chat=<id>): open that chat once, then tidy the address.
+  useEffect(() => {
+    const openChatId = new URLSearchParams(window.location.search).get("chat");
+    if (!openChatId) return;
+    setSelectedChat(openChatId);
+    window.history.replaceState(window.history.state, "", "/");
+  }, []);
+
   useEffect(() => {
     const openChat = (event: Event) => {
       const chatId = (event as CustomEvent<{ chatId?: string }>).detail?.chatId;

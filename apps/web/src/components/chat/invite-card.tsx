@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import Image from "next/image";
+import { signIn, useSession } from "next-auth/react";
 import { toast } from "sonner";
-import { Users, AlertCircle, CheckCircle2 } from "lucide-react";
+import { Users, Globe, Lock, LinkIcon, Clock, Eye, ShieldOff } from "lucide-react";
+import { colorFor, initials } from "@/components/chat/sidebar";
 
 interface InviteCardProps {
   code: string;
@@ -23,158 +25,199 @@ interface InviteCardProps {
   };
 }
 
+function Shell({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex min-h-[100dvh] flex-col bg-sidebar text-foreground">
+      <div className="mx-auto flex w-full max-w-md items-center px-4 py-3">
+        <Link href="/" className="flex items-center gap-2 font-bold">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.png" alt="" className="h-7 w-7 object-contain" />
+          IP~Cosy
+        </Link>
+      </div>
+      <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center gap-3 px-4 pb-[calc(16px+env(safe-area-inset-bottom))]">
+        {children}
+      </main>
+      <p className="pb-4 text-center text-[11px] text-muted">Powered by IP~Tec</p>
+    </div>
+  );
+}
+
+/** A friendly dead end: expired link, wrong link, or a link that can't be used. */
+export function InviteProblem({
+  kind,
+  groupName,
+}: {
+  kind: "expired" | "not-found";
+  groupName?: string;
+}) {
+  const expired = kind === "expired";
+  return (
+    <Shell>
+      <div className="rounded-3xl border border-border bg-background p-6 text-center">
+        <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent-ink)]">
+          {expired ? <Clock className="h-8 w-8" /> : <LinkIcon className="h-8 w-8" />}
+        </div>
+        <h1 className="mt-4 text-xl font-bold">
+          {expired ? "This invite link has expired" : "This invite link isn't working"}
+        </h1>
+        <p className="mx-auto mt-2 max-w-xs text-sm text-muted-foreground [overflow-wrap:anywhere]">
+          {expired
+            ? `Ask the person who sent it for a new link${groupName ? ` to ${groupName}` : ""}.`
+            : "It may have a typo, or the group's owner made a new link. Ask the person who sent it to share it again."}
+        </p>
+      </div>
+      <Link
+        href="/"
+        className="flex w-full items-center justify-center rounded-2xl bg-primary py-4 text-sm font-bold text-white transition-opacity hover:opacity-90"
+      >
+        Go to IP~Cosy
+      </Link>
+    </Shell>
+  );
+}
+
 export function InviteCard({ code, groupInfo }: InviteCardProps) {
   const router = useRouter();
+  const { status } = useSession();
   const [joining, setJoining] = useState(false);
+  const [expired, setExpired] = useState(groupInfo.isExpired);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  if (expired) return <InviteProblem kind="expired" groupName={groupInfo.name} />;
 
   const handleJoin = async () => {
     setJoining(true);
+    setProblem(null);
     try {
       const res = await fetch("/api/groups/join-via-link", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code }),
       });
+      const data = await res.json().catch(() => ({}));
 
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to join group");
+      if (res.status === 410) {
+        setExpired(true);
+        return;
       }
-
-      if (data.message === "Already a member") {
-        toast.info("You are already a member of this group");
-        router.push(`/chat/${data.chatId}`);
+      if (res.status === 401) {
+        signIn("google", { callbackUrl: `/invite/${code}` });
+        return;
+      }
+      if (!res.ok) {
+        setProblem(data.error || "Couldn't join the group. Try again.");
+        setJoining(false);
         return;
       }
 
-      toast.success("Successfully joined the group!");
-      router.push(`/chat/${data.chatId}`);
-    } catch (error: any) {
-      toast.error(error.message);
+      toast.success(
+        data.message === "Already a member"
+          ? `You're already in ${groupInfo.name}`
+          : `You joined ${groupInfo.name}`,
+      );
+      router.push(`/?chat=${encodeURIComponent(data.chatId)}`);
+    } catch {
+      setProblem("Couldn't reach IP~Cosy. Check your connection and try again.");
       setJoining(false);
     }
   };
 
-  if (groupInfo.isExpired) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-screen p-4 bg-background">
-        <div className="w-full max-w-md p-8 text-center bg-card border border-border rounded-3xl shadow-xl space-y-4">
-          <div className="w-20 h-20 bg-red-500/10 text-red-500 rounded-full flex items-center justify-center mx-auto">
-            <AlertCircle className="w-10 h-10" />
-          </div>
-          <h1 className="text-2xl font-black">Invite Link Expired</h1>
-          <p className="text-muted-foreground">
-            This invite link is no longer valid. Please ask the group admin for
-            a new link.
-          </p>
-        </div>
-      </div>
-    );
-  }
+  const shown = groupInfo.previewMembers.slice(0, 5);
+  const extra = groupInfo.membersCount - shown.length;
 
   return (
-    <div className="flex flex-col items-center justify-center min-h-screen p-4 bg-background">
-      <div className="w-full max-w-md bg-card border border-border rounded-3xl shadow-xl overflow-hidden">
-        {/* Header Pattern */}
-        <div className="h-32 bg-gradient-to-br from-primary/20 to-primary/5 w-full relative">
-          <div
-            className="absolute inset-0 opacity-20"
-            style={{
-              backgroundImage:
-                "radial-gradient(circle at 2px 2px, currentColor 1px, transparent 0)",
-              backgroundSize: "16px 16px",
-            }}
-          ></div>
+    <Shell>
+      <div className="rounded-3xl border border-border bg-background p-6 text-center">
+        <div
+          className="mx-auto flex h-20 w-20 items-center justify-center rounded-[28px] text-2xl font-bold text-white"
+          style={{ background: colorFor(groupInfo.name) }}
+        >
+          {initials(groupInfo.name)}
         </div>
+        <p className="mt-4 text-xs font-medium text-muted-foreground">You're invited to join</p>
+        <h1 className="mt-1 text-2xl font-bold leading-tight [overflow-wrap:anywhere]">
+          {groupInfo.name}
+        </h1>
 
-        <div className="px-8 pb-8 -mt-12 flex flex-col items-center text-center space-y-6">
-          {/* Group Icon Placeholder - could be an image if valid */}
-          <div className="w-24 h-24 bg-background rounded-3xl border-4 border-background shadow-lg flex items-center justify-center">
-            <div className="w-full h-full bg-primary/10 rounded-2xl flex items-center justify-center text-3xl font-black text-primary uppercase">
-              {groupInfo.name.substring(0, 2)}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <h1 className="text-2xl font-black">{groupInfo.name}</h1>
-            <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground font-medium bg-secondary/50 py-1.5 px-4 rounded-full w-fit mx-auto">
-              <Users className="w-4 h-4" />
-              <span>{groupInfo.membersCount} members</span>
-            </div>
-            {groupInfo.description && (
-              <p className="text-sm text-muted-foreground max-w-sm mx-auto line-clamp-3">
-                {groupInfo.description}
-              </p>
-            )}
-          </div>
-
-          {/* Member Preview */}
-          {groupInfo.previewMembers.length > 0 && (
-            <div className="flex items-center justify-center -space-x-3 py-2">
-              {groupInfo.previewMembers.map((m, i) => (
-                <div
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs text-muted-foreground">
+          {shown.length > 0 && (
+            <span className="flex -space-x-2" aria-hidden>
+              {shown.map((m, i) => (
+                <span
                   key={i}
-                  className="w-10 h-10 rounded-full border-2 border-background overflow-hidden bg-secondary relative z-10"
-                >
-                  {m.image ? (
-                    <Image
-                      src={m.image}
-                      alt={m.username || "User"}
-                      width={40}
-                      height={40}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-[10px] font-bold bg-primary/20 text-primary">
-                      {m.username?.substring(0, 1).toUpperCase()}
-                    </div>
-                  )}
-                </div>
+                  className="h-6 w-6 rounded-full border-2 border-background"
+                  style={{ background: colorFor(`${m.username || ""}${i}`) }}
+                />
               ))}
-              {groupInfo.membersCount > 5 && (
-                <div className="w-10 h-10 rounded-full border-2 border-background bg-muted flex items-center justify-center text-[10px] font-bold text-muted-foreground relative z-0">
-                  +{groupInfo.membersCount - 5}
-                </div>
+              {extra > 0 && (
+                <span className="flex h-6 min-w-6 items-center justify-center rounded-full border-2 border-background bg-foreground/[0.08] px-1 text-[10px] font-semibold text-foreground">
+                  +{extra > 99 ? "99" : extra}
+                </span>
               )}
-            </div>
+            </span>
           )}
-
-          <div className="w-full pt-4 space-y-3">
-            <button
-              onClick={handleJoin}
-              disabled={joining}
-              className="w-full py-4 rounded-2xl bg-primary text-primary-foreground font-bold hover:opacity-90 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-primary/20"
-            >
-              {joining ? (
-                <span className="animate-pulse">Joining Group...</span>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-5 h-5" />
-                  Join Group
-                </>
-              )}
-            </button>
-
-            <button
-              onClick={() => {
-                if (groupInfo.isPublic) {
-                    router.push(`/?join=${code}&view=true`);
-                } else {
-                    router.push(`/?join=${code}&view=true`);
-                }
-              }}
-              className="w-full py-3 rounded-2xl bg-secondary text-secondary-foreground font-bold hover:bg-secondary/80 transition-all flex items-center justify-center gap-2"
-            >
-              {groupInfo.isPublic ? "View Public Messages" : "View Messages"}
-            </button>
-          </div>
+          <span className="flex items-center gap-1">
+            <Users className="h-3.5 w-3.5" />
+            {groupInfo.membersCount} {groupInfo.membersCount === 1 ? "member" : "members"}
+          </span>
+          <span aria-hidden>·</span>
+          <span className="flex items-center gap-1">
+            {groupInfo.isPublic ? <Globe className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+            {groupInfo.isPublic ? "Public group" : "Private group"}
+          </span>
         </div>
+
+        {groupInfo.description && (
+          <p className="mx-auto mt-4 line-clamp-4 max-w-sm whitespace-pre-line text-sm text-muted-foreground [overflow-wrap:anywhere]">
+            {groupInfo.description}
+          </p>
+        )}
       </div>
 
-      <p className="mt-8 text-xs text-muted-foreground font-medium">
-        Secured by IPCosy
-      </p>
-    </div>
+      {problem && (
+        <div role="alert" className="flex items-start gap-2 rounded-2xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-500">
+          <ShieldOff className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{problem}</span>
+        </div>
+      )}
+
+      {status === "unauthenticated" ? (
+        <>
+          <button
+            type="button"
+            onClick={() => signIn("google", { callbackUrl: `/invite/${code}` })}
+            className="flex w-full cursor-pointer items-center justify-center gap-3 rounded-2xl bg-foreground py-4 text-sm font-bold text-background"
+          >
+            <span className="rounded-full bg-white p-0.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="https://www.google.com/favicon.ico" alt="" className="h-4 w-4" />
+            </span>
+            Sign in with Google to join
+          </button>
+          <p className="text-center text-xs text-muted">You'll come back to this page to finish joining.</p>
+        </>
+      ) : (
+        <button
+          type="button"
+          onClick={handleJoin}
+          disabled={joining || status === "loading"}
+          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-primary py-4 text-sm font-bold text-white shadow-lg transition-opacity hover:opacity-90 disabled:cursor-default disabled:opacity-60"
+        >
+          {joining ? (
+            <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+          ) : (
+            "Join group"
+          )}
+        </button>
+      )}
+
+      <Link
+        href={`/?join=${encodeURIComponent(code)}&view=true`}
+        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-foreground/[0.06] py-3 text-sm font-semibold text-[var(--accent-ink)]"
+      >
+        <Eye className="h-4 w-4" /> See the chat first
+      </Link>
+    </Shell>
   );
 }

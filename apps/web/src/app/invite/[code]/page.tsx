@@ -1,5 +1,5 @@
 import { prisma } from "@ipcosy/db";
-import { InviteCard } from "@/components/chat/invite-card";
+import { InviteCard, InviteProblem } from "@/components/chat/invite-card";
 import { Metadata } from "next";
 
 interface InvitePageProps {
@@ -50,11 +50,7 @@ export default async function InvitePage({ params }: InvitePageProps) {
   } as any)) as any;
 
   if (!chat) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-screen p-4 bg-background">
-        <h1 className="text-xl font-bold">Group Not Found</h1>
-      </div>
-    );
+    return <InviteProblem kind="not-found" />;
   }
 
   const isExpired = (chat as any).joinCodeExpiresAt
