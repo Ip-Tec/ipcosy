@@ -2,109 +2,91 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
+import { Loader2, Send } from "lucide-react";
+import { Sheet } from "@/components/chat/sheet";
+import { SUPPORT_MESSAGE_MAX, SUPPORT_SUBJECT_MAX } from "@/lib/support-limits";
 
 interface SupportModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSuccess?: () => void;
+  onSuccess?: (ticket?: any) => void;
 }
 
-export function SupportModal({
-  isOpen,
-  onClose,
-  onSuccess,
-}: SupportModalProps) {
+/** "Ask a question" form. Slides up on phones, sits in the middle on bigger screens. */
+export function SupportModal({ isOpen, onClose, onSuccess }: SupportModalProps) {
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
 
+  const canSend = subject.trim().length > 0 && message.trim().length > 0 && !isLoading;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    if (!subject.trim() || !message.trim()) {
-      toast.error("Please fill in all fields");
-      return;
-    }
+    if (!canSend) return;
 
     setIsLoading(true);
     try {
       const res = await fetch("/api/support", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subject, message }),
+        body: JSON.stringify({ subject: subject.trim(), message: message.trim() }),
       });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || "Couldn't send your question. Try again.");
 
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || "Failed to create support ticket");
-      }
-
-      toast.success("Support ticket created successfully");
+      toast.success("Question sent. We'll reply here.");
       setSubject("");
       setMessage("");
       onClose();
-      onSuccess?.();
+      onSuccess?.(data);
     } catch (error) {
-      console.error("Error creating support ticket:", error);
-      toast.error(
-        error instanceof Error ? error.message : "Failed to create support ticket"
-      );
+      toast.error(error instanceof Error ? error.message : "Couldn't send your question. Try again.");
     } finally {
       setIsLoading(false);
     }
   };
 
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-sidebar text-foreground border border-border rounded-3xl shadow-lg p-6 w-full max-w-md mx-4">
-        <h2 className="text-xl font-bold mb-4">Contact Support</h2>
+    <Sheet open={isOpen} onClose={() => !isLoading && onClose()} title="Ask support" subtitle="A person reads every question. Replies show on your Help page.">
+      <form onSubmit={handleSubmit} className="space-y-3 pt-1">
+        <label className="block">
+          <span className="mb-1 block text-sm font-medium">What's it about?</span>
+          <input
+            type="text"
+            value={subject}
+            onChange={(e) => setSubject(e.target.value)}
+            maxLength={SUPPORT_SUBJECT_MAX}
+            placeholder="For example: I can't join a group"
+            className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent-soft)]"
+            disabled={isLoading}
+          />
+        </label>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium mb-1">Subject</label>
-            <input
-              type="text"
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-              placeholder="Brief description of your issue"
-              className="w-full px-3 py-2 border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-[var(--accent-soft)]"
-              disabled={isLoading}
-            />
-          </div>
+        <label className="block">
+          <span className="mb-1 block text-sm font-medium">Tell us more</span>
+          <textarea
+            value={message}
+            onChange={(e) => setMessage(e.target.value)}
+            maxLength={SUPPORT_MESSAGE_MAX}
+            placeholder="What happened, and what did you expect? Leave out passwords and card numbers."
+            rows={6}
+            className="w-full resize-none rounded-xl border border-border bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent-soft)]"
+            disabled={isLoading}
+          />
+          <span className="mt-1 block text-right text-[11px] text-muted">
+            {message.length.toLocaleString()} / {SUPPORT_MESSAGE_MAX.toLocaleString()}
+          </span>
+        </label>
 
-          <div>
-            <label className="block text-sm font-medium mb-1">Message</label>
-            <textarea
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder="Describe your issue in detail"
-              rows={5}
-              className="w-full px-3 py-2 border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-[var(--accent-soft)]"
-              disabled={isLoading}
-            />
-          </div>
-
-          <div className="flex gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex-1 px-4 py-2 text-foreground bg-foreground/[0.06] rounded-xl hover:bg-foreground/10 font-medium"
-              disabled={isLoading}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="flex-1 px-4 py-2 bg-primary text-white rounded-xl hover:opacity-90 font-medium disabled:opacity-50"
-              disabled={isLoading}
-            >
-              {isLoading ? "Sending..." : "Send"}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        <button
+          type="submit"
+          disabled={!canSend}
+          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-primary py-3.5 text-sm font-bold text-white transition-opacity hover:opacity-90 disabled:cursor-default disabled:opacity-50"
+        >
+          {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+          Send question
+        </button>
+      </form>
+    </Sheet>
   );
 }

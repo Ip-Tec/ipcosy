@@ -2,6 +2,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@ipcosy/db";
 import { NextRequest, NextResponse } from "next/server";
+import { SUPPORT_MESSAGE_MAX, cleanSupportText } from "@/lib/support-limits";
 
 export async function GET(
   req: NextRequest,
@@ -81,15 +82,10 @@ export async function POST(
       return new NextResponse("Unauthorized", { status: 403 });
     }
 
-    const body = await req.json();
-    const { message } = body;
-
-    if (!message) {
-      return NextResponse.json(
-        { error: "Message is required" },
-        { status: 400 },
-      );
-    }
+    const body = await req.json().catch(() => ({}));
+    const messageCheck = cleanSupportText(body?.message, SUPPORT_MESSAGE_MAX, "Message");
+    if ("error" in messageCheck) return NextResponse.json({ error: messageCheck.error }, { status: 400 });
+    const message = messageCheck.text;
 
     const response = await prisma.supportResponse.create({
       data: {
