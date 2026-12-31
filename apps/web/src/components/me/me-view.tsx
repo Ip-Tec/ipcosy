@@ -153,7 +153,10 @@ export function MeView({ user, stats, premiumPrice, origin }: { user: any; stats
               >
                 Upgrade for ₦{premiumPrice.toLocaleString()}
               </UpgradeButton>
-              <p className="mt-2 text-center text-xs text-muted">One payment, not a subscription.</p>
+              <p className="mt-2 text-center text-xs text-muted">
+                One payment, not a subscription.{" "}
+                <Link href="/premium" className="font-semibold text-[var(--accent-ink)]">See everything included</Link>
+              </p>
             </section>
           )}
 
