@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { aiMcpEnabled, currentUser } from "@/lib/ai-mcp/http.ts";
@@ -10,6 +10,8 @@ import { MyAiApp } from "@/components/ai-mcp/my-ai-app";
 // them in channels, talk to them, give them tasks and revoke them.
 
 export const dynamic = "force-dynamic";
+// Android: shrink the page when the keyboard opens, so the message box stays above it.
+export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#ffffff", interactiveWidget: "resizes-content" };
 export const metadata: Metadata = { title: "My AI · IPCosy", robots: { index: false, follow: false }, referrer: "no-referrer" };
 
 export default async function MyAiPage() {

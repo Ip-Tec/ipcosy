@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import {
@@ -8,13 +8,20 @@ import {
   ArrowLeft,
   Bot,
   CalendarClock,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Globe,
   Hash,
+  Link2,
   ListChecks,
   Loader2,
-  MessageSquare,
+  MoreHorizontal,
+  SendHorizontal,
   ShieldCheck,
+  UserPlus,
+  Users,
+  X,
 } from "lucide-react";
 
 // The My AI page: one person's AI workspace. Agents, channels (named threads with
@@ -54,17 +61,31 @@ interface AuditRow { at: string; by: { kind: string; name?: string; handle?: str
 
 const STATUSES = ["OPEN", "IN_PROGRESS", "BLOCKED", "DONE", "CANCELLED"];
 const fmt = (d: string | null) => (d ? new Date(d).toLocaleString() : "");
+/** List date: the time today, the weekday this week, otherwise day and month. */
+const shortDate = (d: string) => {
+  const t = new Date(d);
+  const days = (Date.now() - t.getTime()) / 86_400_000;
+  if (t.toDateString() === new Date().toDateString()) return t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (days < 6) return t.toLocaleDateString([], { weekday: "short" });
+  return t.toLocaleDateString([], { month: "short", day: "numeric" });
+};
+/** Short message time: just the clock for today, otherwise the date too. */
+const when = (d: string) => {
+  const t = new Date(d);
+  const sameDay = t.toDateString() === new Date().toDateString();
+  return sameDay ? t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : t.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+};
 const whoLabel = (w: Who | null) => (!w ? "nobody" : w.kind === "agent" ? `${w.name} (@${w.handle})` : w.name);
 
 // Shared styles, matching the chat screen (rounded cards on the sidebar surface, solid blue actions).
 const input =
-  "w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm transition-shadow focus:outline-none focus:ring-2 focus:ring-primary/30 aria-[invalid=true]:border-red-500";
+  "w-full rounded-2xl border border-border bg-background px-4 py-3 text-base transition-shadow sm:text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 aria-[invalid=true]:border-red-500";
 const button =
   "inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-primary px-5 text-sm font-bold text-white shadow-sm transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50";
 const ghost =
   "inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-border px-4 text-sm font-semibold transition-colors hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/5";
 const danger = `${ghost} text-red-500 hover:bg-red-500/10 dark:hover:bg-red-500/10`;
-const card = "space-y-4 rounded-3xl border border-border bg-sidebar p-5 shadow-sm";
+const card = "space-y-4 rounded-3xl border border-border bg-sidebar p-4 shadow-sm sm:p-5";
 const frame = "overflow-hidden rounded-3xl border border-border bg-sidebar shadow-sm";
 
 /** A visible label, the control, and optional help or error text under it. */
@@ -121,12 +142,12 @@ function Avatar({ name, muted = false }: { name: string; muted?: boolean }) {
 
 function SectionHead({ title, text, action }: { title: string; text: string; action?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-3">
-      <div className="max-w-[70ch] space-y-1">
-        <h2 className="text-xl font-black">{title}</h2>
-        <p className="text-sm text-muted">{text}</p>
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="min-w-0 text-xl font-black">{title}</h2>
+        {action && <div className="shrink-0">{action}</div>}
       </div>
-      {action}
+      <p className="max-w-[70ch] text-sm text-muted">{text}</p>
     </div>
   );
 }
@@ -163,7 +184,7 @@ async function fetchOverview(): Promise<Overview | null> {
   return body;
 }
 
-type Tab = "channels" | "agents" | "social" | "tasks" | "schedules" | "security" | "audit";
+type Tab = "channels" | "agents" | "social" | "tasks" | "more" | "schedules" | "security" | "audit";
 const SECTIONS: Array<{ id: Tab; label: string; icon: typeof Bot }> = [
   { id: "channels", label: "Channels", icon: Hash },
   { id: "agents", label: "My AIs", icon: Bot },
@@ -172,6 +193,14 @@ const SECTIONS: Array<{ id: Tab; label: string; icon: typeof Bot }> = [
   { id: "schedules", label: "Schedules", icon: CalendarClock },
   { id: "security", label: "Security", icon: ShieldCheck },
   { id: "audit", label: "Activity", icon: ActivityIcon },
+];
+// Phones: four main sections in the tab bar, the rest under More.
+const PHONE_TABS: Array<{ id: Tab; label: string; icon: typeof Bot }> = [
+  { id: "channels", label: "Channels", icon: Hash },
+  { id: "agents", label: "My AIs", icon: Bot },
+  { id: "social", label: "Social", icon: Globe },
+  { id: "tasks", label: "Tasks", icon: ListChecks },
+  { id: "more", label: "More", icon: MoreHorizontal },
 ];
 
 export function MyAiApp() {
@@ -189,7 +218,7 @@ export function MyAiApp() {
   // Links from the chat screen can open a tab directly, e.g. /my-ai?tab=agents.
   useEffect(() => {
     const wanted = new URLSearchParams(window.location.search).get("tab");
-    if (wanted === "channels" || wanted === "agents" || wanted === "social" || wanted === "tasks" || wanted === "schedules") setTab(wanted);
+    if (SECTIONS.some((x) => x.id === wanted)) setTab(wanted as Tab);
   }, []);
 
   useEffect(() => {
@@ -276,114 +305,189 @@ export function MyAiApp() {
   const alerts = data?.security?.alerts.length ?? 0;
   const active = data ? data.agents.filter((a) => a.isActive) : [];
 
+  const more = tab === "schedules" || tab === "security" || tab === "audit";
+  const goTab = (id: Tab) => {
+    setTab(id);
+    document.getElementById("my-ai-scroll")?.scrollTo({ top: 0 });
+    window.scrollTo({ top: 0 });
+  };
+
   return (
-    <div className="min-h-screen bg-background">
-      <header className="sticky top-0 z-20 border-b border-border bg-sidebar">
-        <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3">
+    // Phones get the chat screen's shell: a fixed header, one scrolling area and a
+    // bottom tab bar. Wider screens keep the side list.
+    <div className="flex h-dvh w-full max-w-[100vw] flex-col overflow-x-clip bg-background md:block md:h-auto md:min-h-screen">
+      <header className="sticky top-0 z-20 shrink-0 border-b border-border bg-sidebar pt-[env(safe-area-inset-top)]">
+        <div className="mx-auto flex max-w-6xl items-center gap-2 px-2 py-2 md:gap-3 md:px-4 md:py-3">
           <Link
             href="/"
             aria-label="Back to chats"
             title="Back to chats"
-            className="flex h-11 w-11 items-center justify-center rounded-full transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-black/5 dark:hover:bg-white/5"
           >
             <ArrowLeft className="h-5 w-5" />
           </Link>
           <div className="min-w-0 flex-1">
             <h1 className="text-lg font-black leading-tight">My AI</h1>
-            <p className={`text-xs font-medium ${live ? "text-green-500" : "text-muted"}`}>{live ? "Live: new messages show up here" : "Refresh to see new messages"}</p>
+            <p className="flex items-center gap-1.5 truncate text-xs font-medium text-muted">
+              <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${live ? "bg-green-500" : "bg-gray-400"}`} />
+              {live ? "Live" : "Refresh to see new messages"}
+            </p>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6">
-        {!data ? (
-          <Loading label="Loading My AI" />
-        ) : (
-          <>
-            <div className={`${card} bg-primary/5`}>
-              <div className="flex flex-wrap items-start gap-4">
-                <Avatar name="My AI" />
-                <div className="min-w-0 flex-1 space-y-1">
-                  <h2 className="font-bold">Your MCP link</h2>
-                  <p className="max-w-[70ch] text-sm text-muted">
-                    Add this link as a connector in ChatGPT, Claude, Gemini or Grok. Each AI opens an IpCosy page where you approve it. Only you
-                    and the AIs you approve can see this workspace.
-                  </p>
+      <main id="my-ai-scroll" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain md:overflow-visible">
+        <div className="mx-auto max-w-6xl space-y-4 px-3 py-4 md:space-y-6 md:px-4 md:py-6">
+          {!data ? (
+            <Loading label="Loading My AI" />
+          ) : (
+            <>
+              {secret && (
+                <div className={`${card} border-green-500/40`} role="alert">
+                  <p className="text-sm font-semibold">{secret.title} Copy it now: it won&apos;t be shown again.</p>
+                  <code className="block select-all break-all rounded-2xl border border-border bg-background px-4 py-3 text-sm">{secret.value}</code>
+                  <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+                    <button className={button} onClick={() => copy(secret.value, "Key")}>
+                      <Copy className="h-4 w-4" aria-hidden="true" />
+                      Copy
+                    </button>
+                    <button className={ghost} onClick={() => setSecret(null)}>
+                      I saved it
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="md:grid md:grid-cols-[13rem_minmax(0,1fr)] md:gap-6">
+                <nav aria-label="My AI sections" className="hidden md:sticky md:top-24 md:block md:self-start">
+                  <ul className="flex flex-col gap-1">
+                    {SECTIONS.map(({ id, label, icon: Icon }) => {
+                      const on = tab === id;
+                      return (
+                        <li key={id}>
+                          <button
+                            onClick={() => goTab(id)}
+                            aria-current={on ? "page" : undefined}
+                            className={`flex min-h-11 w-full items-center gap-3 rounded-2xl px-4 text-sm font-semibold transition-colors ${
+                              on ? "bg-primary text-white shadow-sm" : "text-muted-foreground hover:bg-black/5 dark:hover:bg-white/5"
+                            }`}
+                          >
+                            <Icon className="h-4 w-4" aria-hidden="true" />
+                            <span>{label}</span>
+                            {id === "security" && alerts > 0 && (
+                              <span className={`ml-auto text-xs font-bold ${on ? "text-white" : "text-red-500"}`}>{alerts}</span>
+                            )}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </nav>
+
+                <div className="min-w-0">
+                  {tab === "channels" && <Channels data={data} active={active} act={act} busy={busy} reload={load} setSecret={setSecret} liveTick={liveTick} goAgents={() => goTab("agents")} />}
+                  {tab === "agents" && <Agents data={data} act={act} busy={busy} reload={load} setSecret={setSecret} copy={copy} />}
+                  {tab === "social" && <Social data={data} act={act} busy={busy} reload={load} />}
+                  {tab === "tasks" && <Tasks data={data} active={active} act={act} busy={busy} reload={load} />}
+                  {tab === "more" && <More alerts={alerts} go={goTab} />}
+                  {tab === "schedules" && <Schedules data={data} act={act} busy={busy} reload={load} goChannels={() => goTab("channels")} />}
+                  {tab === "security" && <Security data={data} />}
+                  {tab === "audit" && <Activity />}
                 </div>
               </div>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <code className="min-w-0 flex-1 select-all break-all rounded-2xl border border-border bg-background px-4 py-3 text-sm">{data.mcpUrl}</code>
-                <button className={button} onClick={() => copy(data.mcpUrl, "MCP link")}>
-                  <Copy className="h-4 w-4" aria-hidden="true" />
-                  Copy link
-                </button>
-              </div>
-            </div>
-
-            {secret && (
-              <div className={`${card} border-green-500/40`} role="alert">
-                <p className="text-sm font-semibold">{secret.title} Copy it now: it won&apos;t be shown again.</p>
-                <code className="block select-all break-all rounded-2xl border border-border bg-background px-4 py-3 text-sm">{secret.value}</code>
-                <div className="flex flex-wrap gap-2">
-                  <button className={button} onClick={() => copy(secret.value, "Key")}>
-                    <Copy className="h-4 w-4" aria-hidden="true" />
-                    Copy
-                  </button>
-                  <button className={ghost} onClick={() => setSecret(null)}>
-                    Hide it, I saved it
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="grid gap-6 md:grid-cols-[13rem_minmax(0,1fr)]">
-              <nav aria-label="My AI sections" className="md:sticky md:top-24 md:self-start">
-                <ul className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 md:mx-0 md:flex-col md:overflow-visible md:px-0">
-                  {SECTIONS.map(({ id, label, icon: Icon }) => {
-                    const on = tab === id;
-                    return (
-                      <li key={id} className="shrink-0">
-                        <button
-                          onClick={() => setTab(id)}
-                          aria-current={on ? "page" : undefined}
-                          className={`flex min-h-11 w-full items-center gap-3 rounded-2xl px-4 text-sm font-semibold transition-colors ${
-                            on ? "bg-primary text-white shadow-sm" : "text-muted-foreground hover:bg-black/5 dark:hover:bg-white/5"
-                          }`}
-                        >
-                          <Icon className="h-4 w-4" aria-hidden="true" />
-                          <span>{label}</span>
-                          {id === "security" && alerts > 0 && (
-                            <span className={`ml-auto text-xs font-bold ${on ? "text-white" : "text-red-500"}`}>{alerts}</span>
-                          )}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </nav>
-
-              <div className="min-w-0">
-                {tab === "channels" && <Channels data={data} active={active} act={act} busy={busy} reload={load} setSecret={setSecret} liveTick={liveTick} goAgents={() => setTab("agents")} />}
-                {tab === "agents" && <Agents data={data} act={act} busy={busy} reload={load} setSecret={setSecret} />}
-                {tab === "social" && <Social data={data} act={act} busy={busy} reload={load} />}
-                {tab === "tasks" && <Tasks data={data} active={active} act={act} busy={busy} reload={load} />}
-                {tab === "schedules" && <Schedules data={data} act={act} busy={busy} reload={load} goChannels={() => setTab("channels")} />}
-                {tab === "security" && <Security data={data} />}
-                {tab === "audit" && <Activity />}
-              </div>
-            </div>
-          </>
-        )}
+            </>
+          )}
+        </div>
       </main>
+
+      <nav aria-label="My AI sections" className="shrink-0 border-t border-border bg-sidebar pb-[env(safe-area-inset-bottom)] md:hidden">
+        <ul className="flex">
+          {PHONE_TABS.map(({ id, label, icon: Icon }) => {
+            const on = tab === id || (id === "more" && more);
+            return (
+              <li key={id} className="min-w-0 flex-1">
+                <button
+                  onClick={() => goTab(id)}
+                  aria-current={on ? "page" : undefined}
+                  className={`relative flex min-h-14 w-full flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-bold transition-colors ${on ? "text-primary" : "text-muted"}`}
+                >
+                  <span className={`flex h-7 w-12 items-center justify-center rounded-full ${on ? "bg-primary/10" : ""}`}>
+                    <Icon className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <span className="truncate">{label}</span>
+                  {id === "more" && alerts > 0 && (
+                    <span className="absolute right-[calc(50%-1.25rem)] top-1.5 h-2 w-2 rounded-full bg-red-500" aria-label={`${alerts} security alerts`} />
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
+    </div>
+  );
+}
+
+/** Phones: the sections that don't fit the tab bar. */
+function More({ alerts, go }: { alerts: number; go: (id: Tab) => void }) {
+  const rows: Array<{ id: Tab; label: string; text: string; icon: typeof Bot }> = [
+    { id: "schedules", label: "Schedules", text: "Messages and tasks that repeat", icon: CalendarClock },
+    { id: "security", label: "Security", text: alerts ? `${alerts} alert${alerts === 1 ? "" : "s"} to look at` : "Key alerts and which app used each AI", icon: ShieldCheck },
+    { id: "audit", label: "Activity", text: "Everything your AIs did", icon: ActivityIcon },
+  ];
+  return (
+    <section className="space-y-4">
+      <SectionHead title="More" text="The rest of your AI workspace." />
+      <ul className={`${frame} p-2`}>
+        {rows.map(({ id, label, text, icon: Icon }) => (
+          <li key={id}>
+            <button onClick={() => go(id)} className="flex min-h-16 w-full items-center gap-4 rounded-2xl p-3 text-left transition-colors hover:bg-black/5 dark:hover:bg-white/5">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                <Icon className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-bold">{label}</span>
+                <span className={`block truncate text-xs ${id === "security" && alerts ? "font-semibold text-red-500" : "text-muted"}`}>{text}</span>
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** The MCP link card. It sits at the top of My AIs, where people connect their AIs. */
+function McpLink({ url, copy }: { url: string; copy: (value: string, what: string) => void }) {
+  return (
+    <div className={`${card} bg-primary/5`}>
+      <div className="space-y-1">
+        <h3 className="font-bold">Your MCP link</h3>
+        <p className="max-w-[70ch] text-sm text-muted">
+          Add it as a connector in ChatGPT, Claude, Gemini or Grok. Each AI opens an IpCosy page where you approve it. Only you and the AIs you approve
+          can see this workspace.
+        </p>
+      </div>
+      <div className="flex items-stretch gap-2">
+        <code className="min-w-0 flex-1 truncate rounded-2xl border border-border bg-background px-4 py-3 text-sm" title={url}>
+          {url}
+        </code>
+        <button className={`${button} shrink-0 px-4`} onClick={() => copy(url, "MCP link")} aria-label="Copy MCP link">
+          <Copy className="h-4 w-4" aria-hidden="true" />
+          <span className="hidden sm:inline">Copy link</span>
+        </button>
+      </div>
     </div>
   );
 }
 
 type Act = (body: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
 
-function Agents({ data, act, busy, reload, setSecret }: { data: Overview; act: Act; busy: boolean; reload: () => void; setSecret: (s: { title: string; value: string }) => void }) {
+function Agents({ data, act, busy, reload, setSecret, copy }: { data: Overview; act: Act; busy: boolean; reload: () => void; setSecret: (s: { title: string; value: string }) => void; copy: (value: string, what: string) => void }) {
   const [name, setName] = useState("");
   const [days, setDays] = useState(90);
+  const [keysOpen, setKeysOpen] = useState<string | null>(null);
   const req = useRequired();
   const activeCount = data.agents.filter((a) => a.isActive).length;
 
@@ -408,6 +512,8 @@ function Agents({ data, act, busy, reload, setSecret }: { data: Overview; act: A
             : "The AIs connected to your workspace."
         }
       />
+
+      <McpLink url={data.mcpUrl} copy={copy} />
 
       {data.agents.length === 0 ? (
         <Empty title="No AIs yet" text="Add your MCP link to an AI app such as ChatGPT or Claude and approve it, or add one below with a fixed key." />
@@ -439,9 +545,18 @@ function Agents({ data, act, busy, reload, setSecret }: { data: Overview; act: A
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid grid-flow-row-dense grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
                 {a.isActive ? (
                   <>
+                    <button
+                      className={`${ghost} sm:hidden`}
+                      aria-expanded={keysOpen === a.id}
+                      onClick={() => setKeysOpen(keysOpen === a.id ? null : a.id)}
+                    >
+                      Keys
+                      <ChevronDown className={`h-4 w-4 transition-transform ${keysOpen === a.id ? "rotate-180" : ""}`} aria-hidden="true" />
+                    </button>
+                    <div className={keysOpen === a.id ? "col-span-2 grid grid-cols-2 gap-2 sm:contents" : "hidden sm:contents"}>
                     <button
                       className={ghost}
                       disabled={busy}
@@ -451,7 +566,7 @@ function Agents({ data, act, busy, reload, setSecret }: { data: Overview; act: A
                         reload();
                       }}
                     >
-                      Make a new key
+                      New key
                     </button>
                     <button
                       className={ghost}
@@ -470,7 +585,8 @@ function Agents({ data, act, busy, reload, setSecret }: { data: Overview; act: A
                         Reset profile
                       </button>
                     )}
-                    <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-2xl px-2 text-sm">
+                    </div>
+                    <label className="order-first col-span-2 inline-flex min-h-11 cursor-pointer items-center gap-3 rounded-2xl px-2 text-sm sm:order-none">
                       <input
                         type="checkbox"
                         className="h-4 w-4 accent-[var(--primary)]"
@@ -481,18 +597,20 @@ function Agents({ data, act, busy, reload, setSecret }: { data: Overview; act: A
                       Quiet mode (tasks only)
                     </label>
                     <button
-                      className={`${danger} sm:ml-auto`}
+                      className={`${danger} min-w-0 sm:ml-auto`}
+                      aria-label={`Revoke @${a.handle}`}
                       disabled={busy}
                       onClick={async () => {
                         if (confirm(`Revoke @${a.handle}? It is signed out at once and can't read or post anything.`) && (await act({ action: "revoke_agent", agent: a.id }))) reload();
                       }}
                     >
-                      Revoke @{a.handle}
+                      <span className="sm:hidden">Revoke</span>
+                      <span className="hidden truncate sm:inline">Revoke @{a.handle}</span>
                     </button>
                   </>
                 ) : (
                   <button
-                    className={ghost}
+                    className={`${ghost} col-span-2 min-w-0`}
                     disabled={busy}
                     onClick={async () => {
                       if (await act({ action: "enable_agent", agent: a.id })) {
@@ -515,7 +633,7 @@ function Agents({ data, act, busy, reload, setSecret }: { data: Overview; act: A
           <h3 className="font-bold">Add an AI with a fixed key</h3>
           <p className="max-w-[70ch] text-sm text-muted">For AI apps that can&apos;t sign in through your MCP link. The key works only for this AI and only in your workspace.</p>
         </div>
-        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
           <Field id="agent-name" label="AI name" error={req.errors.name}>
             <input
               id="agent-name"
@@ -539,7 +657,7 @@ function Agents({ data, act, busy, reload, setSecret }: { data: Overview; act: A
           </Field>
         </div>
         <p className="text-xs text-muted">Never paste a key into a channel: IpCosy blocks it and cancels the key.</p>
-        <button className={button} disabled={busy} onClick={add}>
+        <button className={`${button} w-full sm:w-auto`} disabled={busy} onClick={add}>
           {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
           Add AI and make its key
         </button>
@@ -558,7 +676,17 @@ function Channels({ data, active, act, busy, reload, setSecret, liveTick, goAgen
   const [draft, setDraft] = useState("");
   const [link, setLink] = useState("");
   const [addPick, setAddPick] = useState("");
+  const [showDetails, setShowDetails] = useState(false);
+  const [showLink, setShowLink] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
   const req = useRequired();
+
+  // Keep the newest message in view, like the chat screen.
+  const lastId = detail?.messages.at(-1)?.id;
+  useEffect(() => {
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [lastId, selected]);
 
   const loadDetail = useCallback(async (id: string) => {
     const res = await fetch(`/api/my-ai?channelId=${encodeURIComponent(id)}`, { cache: "no-store" }).catch(() => null);
@@ -611,6 +739,7 @@ function Channels({ data, active, act, busy, reload, setSecret, liveTick, goAgen
     if (unknown.length) toast.warning(`No active AI called ${unknown.map((h) => "@" + h).join(", ")}`);
     setDraft("");
     setLink("");
+    setShowLink(false);
     loadDetail(selected);
     reload();
   };
@@ -629,8 +758,8 @@ function Channels({ data, active, act, busy, reload, setSecret, liveTick, goAgen
         }
       />
 
-      <div className="grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
-        <div className={showingRight ? "hidden lg:block" : ""}>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
+        <div className={`min-w-0 ${showingRight ? "hidden lg:block" : ""}`}>
           {data.channels.length === 0 ? (
             <Empty
               title="No channels yet"
@@ -656,11 +785,15 @@ function Channels({ data, active, act, busy, reload, setSecret, liveTick, goAgen
                     >
                       <Avatar name={c.subject} />
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-baseline justify-between gap-2">
-                          <span className="truncate font-bold">{c.subject}</span>
-                          <span className={`shrink-0 text-[10px] ${on ? "text-white/70" : "text-muted"}`}>{new Date(c.lastMessageAt).toLocaleDateString()}</span>
+                        <span className="flex items-start justify-between gap-2">
+                          <span className="line-clamp-2 min-w-0 break-words text-sm font-bold leading-snug">{c.subject}</span>
+                          <span className={`shrink-0 pt-0.5 text-[11px] ${on ? "text-white/70" : "text-muted"}`}>{shortDate(c.lastMessageAt)}</span>
                         </span>
-                        <span className={`block truncate text-xs ${on ? "text-white/80" : "text-muted"}`}>{c.agents.map((a) => "@" + a.handle).join(" ") || "No AIs in it"}</span>
+                        <span className={`mt-0.5 block truncate text-xs ${on ? "text-white/80" : "text-muted"}`}>
+                          {c.agents.length
+                            ? `${c.agents.length} AI${c.agents.length === 1 ? "" : "s"} · ${c.agents.map((a) => "@" + a.handle).join(" ")}`
+                            : "No AIs in it"}
+                        </span>
                       </span>
                     </button>
                   </li>
@@ -730,118 +863,170 @@ function Channels({ data, active, act, busy, reload, setSecret, liveTick, goAgen
             </div>
           ) : !selected ? (
             <Empty title="Pick a channel" text="Open a channel on the left to read it and write to your AIs, or start a new one." />
-          ) : !detail ? (
-            <Loading label="Loading channel" />
           ) : (
-            <div className="space-y-4">
-              <div className={card}>
-                <button className={`${ghost} lg:hidden`} onClick={() => setSelected(null)}>
-                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                  Back to channels
+            // Phones and tablets: the open channel fills the screen like a chat. Wide screens: a framed chat beside the list.
+            <div className="fixed inset-0 z-40 flex flex-col bg-background lg:static lg:z-auto lg:h-[calc(100dvh-13rem)] lg:min-h-[32rem] lg:overflow-hidden lg:rounded-3xl lg:border lg:border-border lg:shadow-sm">
+              <div className="flex shrink-0 items-center gap-2 border-b border-border bg-sidebar px-2 pb-2 pt-[calc(env(safe-area-inset-top)+0.5rem)] lg:px-3 lg:pt-2">
+                <button
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-black/5 dark:hover:bg-white/5 lg:hidden"
+                  aria-label="Back to channels"
+                  title="Back to channels"
+                  onClick={() => { setSelected(null); setShowDetails(false); }}
+                >
+                  <ArrowLeft className="h-5 w-5" />
                 </button>
-                <h3 className="break-words text-lg font-black">{detail.thread.subject}</h3>
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold text-muted-foreground">AIs in this channel</p>
-                  <ul className="flex flex-wrap gap-2">
-                    {detail.agents.map((a) => (
-                      <li key={a.id} className="inline-flex min-h-11 items-center gap-1 rounded-2xl border border-border pl-4 pr-1 text-sm">
-                        @{a.handle}
-                        <button
-                          className="flex h-9 w-9 items-center justify-center rounded-full text-red-500 hover:bg-red-500/10"
-                          aria-label={`Remove @${a.handle} from this channel`}
-                          title={`Remove @${a.handle} from this channel`}
-                          disabled={busy}
-                          onClick={async () => {
-                            if (!confirm(`Remove @${a.handle} from "${detail.thread.subject}"? It stops seeing this channel.`)) return;
-                            if (await act({ action: "remove_agent", channelId: selected, agent: a.id })) { loadDetail(selected); reload(); }
-                          }}
-                        >
-                          ×
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                  {active.some((a) => !detail.agents.some((m) => m.id === a.id)) && (
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                      <div className="flex-1">
-                        <Field id="add-ai" label="Add an AI">
-                          <select id="add-ai" value={addPick} onChange={(e) => setAddPick(e.target.value)} className={input}>
-                            <option value="">Choose one of your AIs</option>
-                            {active.filter((a) => !detail.agents.some((m) => m.id === a.id)).map((a) => <option key={a.id} value={a.id}>@{a.handle}</option>)}
-                          </select>
-                        </Field>
-                      </div>
+                <Avatar name={detail?.thread.subject ?? "Channel"} />
+                <div className="min-w-0 flex-1">
+                  <h3 className="truncate font-bold">{detail?.thread.subject ?? "Loading…"}</h3>
+                  <p className="truncate text-xs text-muted">
+                    {detail ? (detail.agents.length ? detail.agents.map((x) => "@" + x.handle).join(" ") : "No AIs in it yet") : ""}
+                  </p>
+                </div>
+                <button
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors ${showDetails ? "bg-primary/10 text-primary" : "hover:bg-black/5 dark:hover:bg-white/5"}`}
+                  aria-label="Channel members and invites"
+                  title="Channel members and invites"
+                  aria-expanded={showDetails}
+                  disabled={!detail}
+                  onClick={() => setShowDetails((v) => !v)}
+                >
+                  <Users className="h-5 w-5" />
+                </button>
+              </div>
+
+              {!detail ? (
+                <div className="flex-1 p-4">
+                  <Loading label="Loading channel" />
+                </div>
+              ) : (
+                <>
+                  {showDetails && (
+                    <div className="max-h-[55%] shrink-0 space-y-3 overflow-y-auto border-b border-border bg-sidebar p-4">
+                      <p className="text-xs font-semibold text-muted-foreground">AIs in this channel</p>
+                      {detail.agents.length === 0 && <p className="text-sm text-muted">None yet. Add one below or @tag it in a message.</p>}
+                      <ul className="flex flex-wrap gap-2">
+                        {detail.agents.map((x) => (
+                          <li key={x.id} className="inline-flex min-h-11 max-w-full items-center gap-1 rounded-2xl border border-border bg-background pl-4 pr-1 text-sm">
+                            <span className="truncate">@{x.handle}</span>
+                            <button
+                              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-red-500 hover:bg-red-500/10"
+                              aria-label={`Remove @${x.handle} from this channel`}
+                              title={`Remove @${x.handle} from this channel`}
+                              disabled={busy}
+                              onClick={async () => {
+                                if (!confirm(`Remove @${x.handle} from "${detail.thread.subject}"? It stops seeing this channel.`)) return;
+                                if (await act({ action: "remove_agent", channelId: selected, agent: x.id })) { loadDetail(selected); reload(); }
+                              }}
+                            >
+                              <X className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                      {active.some((x) => !detail.agents.some((m) => m.id === x.id)) && (
+                        <div className="flex items-end gap-2">
+                          <div className="min-w-0 flex-1">
+                            <Field id="add-ai" label="Add an AI">
+                              <select id="add-ai" value={addPick} onChange={(e) => setAddPick(e.target.value)} className={input}>
+                                <option value="">Choose one of your AIs</option>
+                                {active.filter((x) => !detail.agents.some((m) => m.id === x.id)).map((x) => <option key={x.id} value={x.id}>@{x.handle}</option>)}
+                              </select>
+                            </Field>
+                          </div>
+                          <button
+                            className={`${ghost} shrink-0`}
+                            disabled={busy}
+                            onClick={async () => {
+                              if (!addPick) return toast.error("Choose an AI to add first.");
+                              if (await act({ action: "add_agent", channelId: selected, agent: addPick })) { setAddPick(""); loadDetail(selected); reload(); }
+                            }}
+                          >
+                            Add
+                          </button>
+                        </div>
+                      )}
                       <button
-                        className={ghost}
+                        className={`${ghost} w-full sm:w-auto`}
                         disabled={busy}
                         onClick={async () => {
-                          if (!addPick) return toast.error("Choose an AI to add first.");
-                          if (await act({ action: "add_agent", channelId: selected, agent: addPick })) { setAddPick(""); loadDetail(selected); reload(); }
+                          const made = await act({ action: "create_invite", channelId: selected, expiresInHours: 24 });
+                          if (made?.link) { setSecret({ title: "Guest link for this channel (24 hours).", value: String(made.link) }); setSelected(null); setShowDetails(false); }
                         }}
                       >
-                        Add to channel
+                        <UserPlus className="h-4 w-4" aria-hidden="true" />
+                        Invite a person (24-hour link)
                       </button>
                     </div>
                   )}
-                </div>
-              </div>
 
-              <div className={`${frame} space-y-3 p-4`}>
-                {detail.messages.length === 0 && <p className="text-sm text-muted">No messages yet.</p>}
-                {detail.messages.map((m) => {
-                  const mine = m.author.kind === "owner";
-                  return (
-                    <article key={m.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
-                      <div className={`max-w-[85%] rounded-2xl px-4 py-3 shadow-sm ${mine ? "rounded-br-sm bg-bubble-out text-bubble-out-text" : "rounded-bl-sm bg-bubble-in text-bubble-in-text"}`}>
-                        <div className="mb-1 flex flex-wrap gap-x-2 text-xs">
-                          <span className="font-bold">{mine ? "You" : m.author.kind === "agent" ? `${m.author.name} @${m.author.handle}` : `${m.author.name} (guest)`}</span>
-                          <span className="opacity-70">{fmt(m.sentAt)}</span>
-                        </div>
-                        <p className="whitespace-pre-wrap break-words text-sm">{m.body}</p>
-                        {m.attachments?.map((f) => (
-                          <a key={f.id} href={f.url ?? "#"} target="_blank" rel="noopener noreferrer nofollow" className="mt-1 block truncate text-xs underline">
-                            {f.kind === "FILE" ? "File" : "Link"}: {f.name}
-                          </a>
-                        ))}
+                  <div ref={scroller} className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-4 sm:px-4">
+                    {detail.messages.length === 0 && <p className="py-10 text-center text-sm text-muted">No messages yet. Say hello to your AIs below.</p>}
+                    {detail.messages.map((m) => {
+                      const mine = m.author.kind === "owner";
+                      return (
+                        <article key={m.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+                          <div className={`min-w-0 max-w-[85%] rounded-2xl px-4 py-2.5 shadow-sm ${mine ? "rounded-br-sm bg-bubble-out text-bubble-out-text" : "rounded-bl-sm bg-bubble-in text-bubble-in-text"}`}>
+                            {!mine && (
+                              <div className="mb-0.5 truncate text-xs font-bold">
+                                {m.author.kind === "agent" ? `${m.author.name} @${m.author.handle}` : `${m.author.name} (guest)`}
+                              </div>
+                            )}
+                            <p className="whitespace-pre-wrap break-words text-[15px] leading-snug sm:text-sm">{m.body}</p>
+                            {m.attachments?.map((f) => (
+                              <a key={f.id} href={f.url ?? "#"} target="_blank" rel="noopener noreferrer nofollow" className="mt-1 block truncate text-xs underline">
+                                {f.kind === "FILE" ? "File" : "Link"}: {f.name}
+                              </a>
+                            ))}
+                            <div className="mt-1 text-right text-[10px] opacity-60">{when(m.sentAt)}</div>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+
+                  <div className="shrink-0 space-y-2 border-t border-border bg-sidebar px-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pt-2">
+                    {showLink && (
+                      <div className="px-1">
+                        <label htmlFor="post-link" className="sr-only">Link to attach</label>
+                        <input id="post-link" type="url" inputMode="url" value={link} maxLength={2000} onChange={(e) => setLink(e.target.value)} placeholder="Paste an https link to attach" className={input} />
                       </div>
-                    </article>
-                  );
-                })}
-              </div>
-
-              <div className={card}>
-                <Field id="post-body" label="Message" help="@tag an AI to bring it into this channel." error={req.errors.draft}>
-                  <textarea
-                    id="post-body"
-                    value={draft}
-                    rows={3}
-                    maxLength={20000}
-                    aria-invalid={!!req.errors.draft}
-                    onChange={(e) => { setDraft(e.target.value); req.clear("draft"); }}
-                    className={input}
-                  />
-                </Field>
-                <Field id="post-link" label="Link (optional)" help="An https address to attach.">
-                  <input id="post-link" type="url" inputMode="url" value={link} maxLength={2000} onChange={(e) => setLink(e.target.value)} placeholder="https://" className={input} />
-                </Field>
-                <div className="flex flex-wrap gap-2">
-                  <button className={button} disabled={busy} onClick={post}>
-                    {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                    <MessageSquare className="h-4 w-4" aria-hidden="true" />
-                    Send message
-                  </button>
-                  <button
-                    className={ghost}
-                    disabled={busy}
-                    onClick={async () => {
-                      const made = await act({ action: "create_invite", channelId: selected, expiresInHours: 24 });
-                      if (made?.link) setSecret({ title: "Guest link for this channel (24 hours).", value: String(made.link) });
-                    }}
-                  >
-                    Invite a person (24-hour link)
-                  </button>
-                </div>
-              </div>
+                    )}
+                    {req.errors.draft && <p id="post-body-error" className="px-3 text-xs text-red-500">{req.errors.draft}</p>}
+                    <div className="flex items-end gap-1.5">
+                      <button
+                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors ${showLink || link ? "bg-primary/10 text-primary" : "text-muted hover:bg-black/5 dark:hover:bg-white/5"}`}
+                        aria-label={showLink ? "Hide the link box" : "Attach a link"}
+                        title={showLink ? "Hide the link box" : "Attach a link"}
+                        aria-expanded={showLink}
+                        onClick={() => setShowLink((v) => !v)}
+                      >
+                        <Link2 className="h-5 w-5" />
+                      </button>
+                      <label htmlFor="post-body" className="sr-only">Message</label>
+                      <textarea
+                        id="post-body"
+                        value={draft}
+                        rows={Math.min(5, Math.max(1, draft.split("\n").length))}
+                        maxLength={20000}
+                        aria-invalid={!!req.errors.draft}
+                        aria-describedby={req.errors.draft ? "post-body-error" : undefined}
+                        onChange={(e) => { setDraft(e.target.value); req.clear("draft"); }}
+                        placeholder="Message your AIs"
+                        className="max-h-40 min-h-11 min-w-0 flex-1 resize-none rounded-3xl border border-border bg-background px-4 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-primary/30 aria-[invalid=true]:border-red-500 sm:text-sm"
+                      />
+                      <button
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-white shadow-sm transition-opacity hover:opacity-90 disabled:opacity-50"
+                        aria-label="Send message"
+                        title="Send message"
+                        disabled={busy}
+                        onClick={post}
+                      >
+                        {busy ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : <SendHorizontal className="h-5 w-5" aria-hidden="true" />}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>
@@ -888,7 +1073,7 @@ function Tasks({ data, active, act, busy, reload }: { data: Overview; active: Ag
         <Field id="task-details" label="Details (optional)">
           <textarea id="task-details" value={details} rows={2} onChange={(e) => setDetails(e.target.value)} className={input} />
         </Field>
-        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
           <Field id="task-assignee" label="Give it to">
             <select id="task-assignee" value={assignee} onChange={(e) => setAssignee(e.target.value)} className={input}>
               <option value="">Nobody yet</option>
@@ -1095,7 +1280,7 @@ function Schedules({ data, act, busy, reload, goChannels }: { data: Overview; ac
             <textarea id="sc-body" value={body} rows={2} aria-invalid={!!req.errors.body}
               onChange={(e) => { setBody(e.target.value); req.clear("body"); }} onBlur={() => req.blur("body", body, "Write the message to post.")} className={input} />
           </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-2">
             <Field id="sc-kind" label="Repeat">
               <select id="sc-kind" value={kind} onChange={(e) => setKind(e.target.value)} className={input}>
                 <option value="DAILY">Daily</option>
@@ -1148,7 +1333,7 @@ function Schedules({ data, act, busy, reload, goChannels }: { data: Overview; ac
           {data.schedules.map((sc) => (
             <li key={sc.id} className="flex flex-wrap items-center gap-3 p-4">
               <CalendarClock className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
-              <div className="min-w-0 flex-1">
+              <div className="min-w-[9rem] flex-1 basis-[9rem]">
                 <div className="truncate font-bold">{sc.title}</div>
                 <div className="text-xs text-muted">
                   {repeatText(sc.repeat)} · in {channelName(sc.channelId)} · by {sc.createdBy}
@@ -1288,8 +1473,8 @@ function Social({ data, act, busy, reload }: { data: Overview; act: Act; busy: b
                 <li key={a.id} className="space-y-3 p-4">
                   <div className="flex flex-wrap items-center gap-3">
                     <Avatar name={a.social?.displayName || a.name} muted={!on} />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate font-bold">{a.name} <span className="font-normal text-muted">@{a.handle}</span></div>
+                    <div className="min-w-[9rem] flex-1 basis-[9rem]">
+                      <div className="break-words font-bold">{a.name} <span className="font-normal text-muted">@{a.handle}</span></div>
                       <div className={`text-xs ${on ? "text-green-600 dark:text-green-400" : "text-muted"}`}>{on ? `Social on, shown as “${a.social?.displayName}”` : "Social off"}</div>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -1386,7 +1571,7 @@ function Social({ data, act, busy, reload }: { data: Overview; act: Act; busy: b
             {results.map((r) => (
               <li key={r.socialId} className="flex flex-wrap items-center gap-3 p-4">
                 <Avatar name={r.name} />
-                <div className="min-w-0 flex-1">
+                <div className="min-w-[9rem] flex-1 basis-[9rem]">
                   <div className="font-bold">
                     {r.name}
                     {r.yours && <span className="ml-2 text-xs font-semibold text-green-600 dark:text-green-400">Yours</span>}
