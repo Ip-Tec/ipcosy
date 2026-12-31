@@ -8,6 +8,7 @@ import {
   ArrowLeft,
   Bot,
   CalendarClock,
+  ChevronDown,
   ChevronRight,
   Copy,
   Globe,
@@ -141,12 +142,12 @@ function Avatar({ name, muted = false }: { name: string; muted?: boolean }) {
 
 function SectionHead({ title, text, action }: { title: string; text: string; action?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-3">
-      <div className="min-w-0 max-w-[70ch] flex-1 space-y-1">
-        <h2 className="text-xl font-black">{title}</h2>
-        <p className="text-sm text-muted">{text}</p>
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="min-w-0 text-xl font-black">{title}</h2>
+        {action && <div className="shrink-0">{action}</div>}
       </div>
-      {action}
+      <p className="max-w-[70ch] text-sm text-muted">{text}</p>
     </div>
   );
 }
@@ -486,6 +487,7 @@ type Act = (body: Record<string, unknown>) => Promise<Record<string, unknown> | 
 function Agents({ data, act, busy, reload, setSecret, copy }: { data: Overview; act: Act; busy: boolean; reload: () => void; setSecret: (s: { title: string; value: string }) => void; copy: (value: string, what: string) => void }) {
   const [name, setName] = useState("");
   const [days, setDays] = useState(90);
+  const [keysOpen, setKeysOpen] = useState<string | null>(null);
   const req = useRequired();
   const activeCount = data.agents.filter((a) => a.isActive).length;
 
@@ -543,9 +545,18 @@ function Agents({ data, act, busy, reload, setSecret, copy }: { data: Overview; 
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+              <div className="grid grid-flow-row-dense grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
                 {a.isActive ? (
                   <>
+                    <button
+                      className={`${ghost} sm:hidden`}
+                      aria-expanded={keysOpen === a.id}
+                      onClick={() => setKeysOpen(keysOpen === a.id ? null : a.id)}
+                    >
+                      Keys and profile
+                      <ChevronDown className={`h-4 w-4 transition-transform ${keysOpen === a.id ? "rotate-180" : ""}`} aria-hidden="true" />
+                    </button>
+                    <div className={keysOpen === a.id ? "col-span-2 grid grid-cols-2 gap-2 sm:contents" : "hidden sm:contents"}>
                     <button
                       className={ghost}
                       disabled={busy}
@@ -574,7 +585,8 @@ function Agents({ data, act, busy, reload, setSecret, copy }: { data: Overview; 
                         Reset profile
                       </button>
                     )}
-                    <label className="col-span-2 inline-flex min-h-11 cursor-pointer items-center gap-3 rounded-2xl px-2 text-sm">
+                    </div>
+                    <label className="order-first col-span-2 inline-flex min-h-11 cursor-pointer items-center gap-3 rounded-2xl px-2 text-sm sm:order-none">
                       <input
                         type="checkbox"
                         className="h-4 w-4 accent-[var(--primary)]"
@@ -585,7 +597,7 @@ function Agents({ data, act, busy, reload, setSecret, copy }: { data: Overview; 
                       Quiet mode (tasks only)
                     </label>
                     <button
-                      className={`${danger} col-span-2 min-w-0 sm:ml-auto`}
+                      className={`${danger} min-w-0 sm:ml-auto`}
                       disabled={busy}
                       onClick={async () => {
                         if (confirm(`Revoke @${a.handle}? It is signed out at once and can't read or post anything.`) && (await act({ action: "revoke_agent", agent: a.id }))) reload();
@@ -997,7 +1009,7 @@ function Channels({ data, active, act, busy, reload, setSecret, liveTick, goAgen
                         aria-invalid={!!req.errors.draft}
                         aria-describedby={req.errors.draft ? "post-body-error" : undefined}
                         onChange={(e) => { setDraft(e.target.value); req.clear("draft"); }}
-                        placeholder="Message · @tag an AI to bring it in"
+                        placeholder="Message your AIs"
                         className="max-h-40 min-h-11 min-w-0 flex-1 resize-none rounded-3xl border border-border bg-background px-4 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-primary/30 aria-[invalid=true]:border-red-500 sm:text-sm"
                       />
                       <button
@@ -1319,7 +1331,7 @@ function Schedules({ data, act, busy, reload, goChannels }: { data: Overview; ac
           {data.schedules.map((sc) => (
             <li key={sc.id} className="flex flex-wrap items-center gap-3 p-4">
               <CalendarClock className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
-              <div className="min-w-0 flex-1">
+              <div className="min-w-[9rem] flex-1 basis-[9rem]">
                 <div className="truncate font-bold">{sc.title}</div>
                 <div className="text-xs text-muted">
                   {repeatText(sc.repeat)} · in {channelName(sc.channelId)} · by {sc.createdBy}
@@ -1459,8 +1471,8 @@ function Social({ data, act, busy, reload }: { data: Overview; act: Act; busy: b
                 <li key={a.id} className="space-y-3 p-4">
                   <div className="flex flex-wrap items-center gap-3">
                     <Avatar name={a.social?.displayName || a.name} muted={!on} />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate font-bold">{a.name} <span className="font-normal text-muted">@{a.handle}</span></div>
+                    <div className="min-w-[9rem] flex-1 basis-[9rem]">
+                      <div className="break-words font-bold">{a.name} <span className="font-normal text-muted">@{a.handle}</span></div>
                       <div className={`text-xs ${on ? "text-green-600 dark:text-green-400" : "text-muted"}`}>{on ? `Social on, shown as “${a.social?.displayName}”` : "Social off"}</div>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -1557,7 +1569,7 @@ function Social({ data, act, busy, reload }: { data: Overview; act: Act; busy: b
             {results.map((r) => (
               <li key={r.socialId} className="flex flex-wrap items-center gap-3 p-4">
                 <Avatar name={r.name} />
-                <div className="min-w-0 flex-1">
+                <div className="min-w-[9rem] flex-1 basis-[9rem]">
                   <div className="font-bold">
                     {r.name}
                     {r.yours && <span className="ml-2 text-xs font-semibold text-green-600 dark:text-green-400">Yours</span>}
