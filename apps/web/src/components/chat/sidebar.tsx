@@ -21,6 +21,7 @@ import {
   UserPlus,
   Users,
   X,
+  BookOpen,
 } from "lucide-react";
 import { toast } from "sonner";
 import { signOut } from "next-auth/react";
@@ -129,6 +130,7 @@ export function Sidebar({
             <MenuLink href="/profile" icon={<User className="h-5 w-5" />} label="My profile" />
             <MenuLink href="/my-ai" icon={<Bot className="h-5 w-5" />} label="My AI" />
             <MenuLink href="/settings" icon={<Settings className="h-5 w-5" />} label="Settings" />
+            <MenuLink href="/tutorial" icon={<BookOpen className="h-5 w-5" />} label="How IP~Cosy works" />
             {isAdmin && <MenuLink href="/admin" icon={<Shield className="h-5 w-5" />} label="Admin panel" />}
             <div className="mx-2 my-2 h-px bg-border" />
             {signedIn && (
