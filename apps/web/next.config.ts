@@ -22,7 +22,11 @@ const nextConfig: NextConfig = {
     ],
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    // Mock branch only: let the layout-check page frame /settings-mock (same site).
+    return [
+      { source: "/((?!settings-mock).*)", headers: securityHeaders },
+      { source: "/settings-mock", headers: securityHeaders.filter((h) => h.key !== "X-Frame-Options" && h.key !== "Content-Security-Policy").concat({ key: "X-Frame-Options", value: "SAMEORIGIN" }) },
+    ];
   },
 };
 
