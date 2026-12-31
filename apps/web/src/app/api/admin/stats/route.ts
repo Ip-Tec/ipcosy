@@ -49,7 +49,10 @@ export async function GET(req: NextRequest) {
 
     if (searchParams.get("analytics") === "true") {
       const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-      const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      // Seven whole days in UTC, ending today.
+      const todayUtc = new Date();
+      todayUtc.setUTCHours(0, 0, 0, 0);
+      const weekStart = new Date(todayUtc.getTime() - 6 * 24 * 60 * 60 * 1000);
 
       const [
         activeUsers24h,
@@ -75,10 +78,10 @@ export async function GET(req: NextRequest) {
             createdAt: { gt: oneDayAgo },
           },
         }),
-        prisma.user.groupBy({
-          by: ["createdAt"],
-          where: { createdAt: { gt: sevenDaysAgo } },
-          _count: { id: true },
+        prisma.user.findMany({
+          where: { email: { not: null }, createdAt: { gte: weekStart } },
+          select: { createdAt: true },
+          take: 100000,
         }),
         prisma.chat.count({
           where: {
@@ -92,10 +95,6 @@ export async function GET(req: NextRequest) {
         }),
       ]);
 
-      // Format Growth Data (mocking slightly as groupBy date needs precise truncation in SQL usually, keeping simple for Prisma)
-      // Since specific date truncation varies by DB (Postgres/MySQL), we'll simplify: just returning the raw aggregated counts if possible or simplified counts.
-      // For now, let's just return the aggregate numbers we successfully queried.
-
       extendedStats = {
         activeUsers24h,
         newUsers24h,
@@ -108,16 +107,15 @@ export async function GET(req: NextRequest) {
           ((messagesByType as any[]) || []).find((g) => !g.isAnonymous)?._count
             .id || 0,
 
-        // Mocking chart data for UI demo until time-series support is robust
-        growthChart: [
-          { day: "Mon", users: 12 },
-          { day: "Tue", users: 19 },
-          { day: "Wed", users: 3 },
-          { day: "Thu", users: 5 },
-          { day: "Fri", users: 2 },
-          { day: "Sat", users: 30 },
-          { day: "Sun", users: 45 },
-        ],
+        // Real sign-ups per day (accounts with an email), last 7 days in UTC.
+        growthChart: Array.from({ length: 7 }, (_, i) => {
+          const start = new Date(weekStart.getTime() + i * 24 * 60 * 60 * 1000);
+          const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+          return {
+            day: start.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" }),
+            users: (newUsers7d as { createdAt: Date }[]).filter((u) => u.createdAt >= start && u.createdAt < end).length,
+          };
+        }),
       };
     }
 

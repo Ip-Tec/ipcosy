@@ -1,143 +1,103 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { Ban, Check, Flag } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
+import { AdminHeader, Chip, EmptyState, FilterChips, Panel, shortDate, useConfirm } from "@/components/admin/ui";
 
-export default function AdminSupportPage() {
-  const [reports, setReports] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+type Person = { id: string; name?: string; email?: string; isBanned?: boolean };
+type Report = { id: string; status: string; reason: string; createdAt: string; reporter?: Person; reported?: Person };
+
+export default function AdminReportsPage() {
+  const [reports, setReports] = useState<Report[] | null>(null);
+  const [show, setShow] = useState<"PENDING" | "ALL">("PENDING");
+  const { ask, sheet } = useConfirm();
 
   useEffect(() => {
     fetch("/api/admin/reports")
-      .then((res) => res.json())
-      .then((data) => {
-        if (Array.isArray(data)) setReports(data);
-      })
-      .catch(() => toast.error("Failed to load reports"))
-      .finally(() => setLoading(false));
+      .then((r) => r.json())
+      .then((d) => setReports(Array.isArray(d) ? d : []))
+      .catch(() => {
+        setReports([]);
+        toast.error("Couldn't load reports");
+      });
   }, []);
 
-  const handleResolve = async (reportId: string, status: string) => {
-    try {
-      const res = await fetch("/api/admin/reports", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reportId, status }),
-      });
-      if (res.ok) {
-        setReports((prev) =>
-          prev.map((r) => (r.id === reportId ? { ...r, status } : r)),
-        );
-        toast.success(`Report marked as ${status}`);
-      }
-    } catch (e) {
-      toast.error("Failed to update report");
-    }
+  const resolve = async (r: Report) => {
+    const res = await fetch("/api/admin/reports", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reportId: r.id, status: "RESOLVED" }) });
+    if (!res.ok) return toast.error("Couldn't update the report");
+    setReports((all) => (all || []).map((x) => (x.id === r.id ? { ...x, status: "RESOLVED" } : x)));
+    toast.success("Marked as handled");
   };
 
-  const handleBanUser = async (userId: string) => {
-    // Reuse existing admin user ban API
-    try {
-      const res = await fetch("/api/admin/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId, isBanned: true }),
-      });
-      if (res.ok) {
-        toast.success("User banned successfully");
-        // Update local report UI to show user is now banned
-        setReports((prev) =>
-          prev.map((r) =>
-            r.reported.id === userId
-              ? { ...r, reported: { ...r.reported, isBanned: true } }
-              : r,
-          ),
-        );
-      }
-    } catch (e) {
-      toast.error("Failed to ban user");
-    }
+  const ban = async (person: Person) => {
+    const res = await fetch("/api/admin/users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId: person.id, isBanned: true }) });
+    if (!res.ok) return toast.error("Couldn't ban them");
+    setReports((all) => (all || []).map((x) => (x.reported?.id === person.id ? { ...x, reported: { ...x.reported!, isBanned: true } } : x)));
+    toast.success("Banned");
   };
+
+  const list = (reports || []).filter((r) => show === "ALL" || r.status === "PENDING");
+  const pendingCount = (reports || []).filter((r) => r.status === "PENDING").length;
 
   return (
-    <div className="space-y-8">
-      <div className="space-y-2">
-        <h1 className="text-3xl font-black">Support Tickets</h1>
-        <p className="text-muted">Review and resolve user reports.</p>
-      </div>
+    <>
+      <AdminHeader title="Reports" detail="People reported by other people." />
+      <FilterChips
+        options={[
+          { value: "PENDING", label: `Waiting${pendingCount ? ` (${pendingCount})` : ""}` },
+          { value: "ALL", label: "All" },
+        ]}
+        value={show}
+        onChange={setShow}
+      />
 
-      <div className="space-y-4">
-        {loading && <Skeleton className="h-64 rounded-xl" />}
-
-        {!loading && reports.length === 0 && (
-          <div className="text-center py-12 rounded-2xl bg-sidebar border border-border">
-            <p className="text-4xl mb-2">✅</p>
-            <p className="text-sm font-bold">All caught up!</p>
-            <p className="text-xs text-muted">No pending reports.</p>
-          </div>
-        )}
-
-        {reports.map((report) => (
-          <div
-            key={report.id}
-            className="bg-sidebar border border-border p-6 rounded-2xl space-y-4"
-          >
-            <div className="flex justify-between items-start">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${report.status === "PENDING" ? "bg-yellow-500/20 text-yellow-500" : "bg-green-500/20 text-green-500"}`}
-                  >
-                    {report.status}
-                  </span>
-                  <span className="text-xs text-muted">
-                    {new Date(report.createdAt).toLocaleDateString()}
-                  </span>
-                </div>
-                <h3 className="font-bold text-lg">
-                  Report against {report.reported?.name || "Unknown"}
-                </h3>
-                <p className="text-sm text-foreground/80 bg-background/50 p-3 rounded-lg border border-border/50">
-                  "{report.reason}"
-                </p>
-              </div>
-              {report.reported?.isBanned && (
-                <span className="text-red-500 font-bold text-xs uppercase border border-red-500/50 px-2 py-1 rounded">
-                  BANNED
-                </span>
-              )}
-            </div>
-
-            <div className="flex justify-between items-center border-t border-border pt-4">
-              <div className="text-xs text-muted">
-                Reported by:{" "}
-                <span className="font-bold">
-                  {report.reporter?.name || report.reporter?.email}
-                </span>
-              </div>
-              <div className="flex gap-2">
-                {report.status === "PENDING" && (
-                  <button
-                    onClick={() => handleResolve(report.id, "RESOLVED")}
-                    className="px-3 py-1.5 bg-green-500/10 text-green-500 hover:bg-green-500 hover:text-white rounded-lg text-xs font-bold transition-all"
-                  >
-                    MARK RESOLVED
-                  </button>
-                )}
-                {!report.reported?.isBanned && (
-                  <button
-                    onClick={() => handleBanUser(report.reported.id)}
-                    className="px-3 py-1.5 bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white rounded-lg text-xs font-bold transition-all"
-                  >
-                    BAN USER
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
+      {!reports ? (
+        <Skeleton className="h-40 w-full rounded-3xl" />
+      ) : list.length === 0 ? (
+        <EmptyState icon={<Flag className="h-10 w-10" />} title={show === "PENDING" ? "Nothing waiting" : "No reports yet"} detail={show === "PENDING" ? "Every report has been handled." : undefined} />
+      ) : (
+        <ul className="space-y-2">
+          {list.map((r) => {
+            const who = r.reported?.name || r.reported?.email || "Unknown person";
+            return (
+              <li key={r.id}>
+                <Panel className="space-y-3 p-4">
+                  <div className="flex items-start gap-2">
+                    <p className="min-w-0 flex-1 font-semibold [overflow-wrap:anywhere]">{who}</p>
+                    {r.reported?.isBanned && <Chip tone="red">Banned</Chip>}
+                    <Chip tone={r.status === "PENDING" ? "amber" : "green"}>{r.status === "PENDING" ? "Waiting" : "Handled"}</Chip>
+                  </div>
+                  <p className="whitespace-pre-wrap rounded-2xl bg-background p-3 text-sm [overflow-wrap:anywhere]">{r.reason}</p>
+                  <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                    Reported by {r.reporter?.name || r.reporter?.email || "someone"} · {shortDate(r.createdAt)}
+                  </p>
+                  {(r.status === "PENDING" || (r.reported && !r.reported.isBanned)) && (
+                    <div className="flex gap-2 border-t border-border pt-3">
+                      {r.status === "PENDING" && (
+                        <button type="button" onClick={() => resolve(r)} className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-2xl bg-foreground/[0.06] py-2.5 text-sm font-semibold">
+                          <Check className="h-4 w-4" /> Mark handled
+                        </button>
+                      )}
+                      {r.reported && !r.reported.isBanned && (
+                        <button
+                          type="button"
+                          onClick={() => ask({ title: `Ban ${who}?`, body: "They can't sign in or send messages until you unban them on the People page.", confirmLabel: "Ban", danger: true, run: () => ban(r.reported!) })}
+                          className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-2xl bg-red-500/10 py-2.5 text-sm font-semibold text-red-500"
+                        >
+                          <Ban className="h-4 w-4" /> Ban
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </Panel>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {sheet}
+    </>
   );
 }

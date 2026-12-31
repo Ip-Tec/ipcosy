@@ -3,172 +3,107 @@
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { useState } from "react";
+import { Bot, Flag, KeyRound, LayoutDashboard, LifeBuoy, LogOut, Settings, ShieldAlert, Users } from "lucide-react";
 import { SUPER_ADMIN_EMAILS } from "@/lib/constants";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Menu, X, LogOut } from "lucide-react";
 
-interface AdminUser {
-  email?: string;
-  name?: string;
-  image?: string;
-  id?: string;
-}
+const NAV = [
+  { name: "Overview", href: "/admin", icon: LayoutDashboard },
+  { name: "Users", href: "/admin/users", icon: Users },
+  { name: "Support", href: "/admin/support-tickets", icon: LifeBuoy },
+  { name: "Reports", href: "/admin/reports", icon: Flag },
+  { name: "AI reports", href: "/admin/ai-reports", icon: Bot },
+  { name: "Invites", href: "/admin/invites", icon: KeyRound },
+  { name: "Settings", href: "/admin/settings", icon: Settings },
+];
 
-export default function AdminLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { data: session, status } = useSession();
-  const user = (session?.user as AdminUser) || {};
-  const isAdmin = user?.email && SUPER_ADMIN_EMAILS.includes(user.email);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const email = (session?.user as { email?: string } | undefined)?.email;
+  const isAdmin = !!email && SUPER_ADMIN_EMAILS.includes(email);
 
   if (status === "loading") {
     return (
-      <div className="flex min-h-screen bg-background items-center justify-center">
-        <div className="space-y-4 text-center">
-          <Skeleton className="h-12 w-12 rounded-full mx-auto" />
-          <p className="text-muted animate-pulse">Verifying Access...</p>
-        </div>
+      <div className="flex min-h-[100dvh] items-center justify-center bg-background">
+        <Skeleton className="h-10 w-40 rounded-xl" />
       </div>
     );
   }
 
   if (!isAdmin) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-4 text-center space-y-4">
-        <h1 className="text-4xl font-black text-red-500">Access Denied</h1>
-        <p className="text-muted">
-          You do not have permission to view this page.
-        </p>
-        <Link href="/" className="text-primary hover:underline">
-          Back to Home
+      <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-3 bg-background p-6 text-center text-foreground">
+        <span className="flex h-14 w-14 items-center justify-center rounded-full bg-red-500/15 text-red-500">
+          <ShieldAlert className="h-7 w-7" />
+        </span>
+        <h1 className="text-xl font-bold">This page is for the IP~Cosy owner</h1>
+        <p className="max-w-xs text-sm text-muted-foreground">Your account doesn't have access to the admin panel.</p>
+        <Link href="/" className="mt-2 rounded-2xl bg-primary px-5 py-3 text-sm font-bold text-white">
+          Back to chats
         </Link>
       </div>
     );
   }
 
-  const navItems = [
-    { name: "Overview", href: "/admin", icon: "📊" },
-    { name: "Users", href: "/admin/users", icon: "👥" },
-    { name: "Invites", href: "/admin/invites", icon: "🎟️" },
-    { name: "Reports", href: "/admin/reports", icon: "🚨" },
-    { name: "Support Tickets", href: "/admin/support-tickets", icon: "🎫" },
-    { name: "AI Reports", href: "/admin/ai-reports", icon: "🤖" },
-    { name: "Settings", href: "/admin/settings", icon: "⚙️" },
-  ];
-
-  const isActive = (href: string) => pathname === href || pathname.startsWith(href + "/");
+  const active = (href: string) => (href === "/admin" ? pathname === "/admin" : pathname === href || pathname.startsWith(href + "/"));
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex fixed left-0 top-0 h-full w-72 border-r border-border bg-sidebar flex-col z-40">
-        <div className="p-6 border-b border-border">
-          <h1 className="text-2xl font-black tracking-tighter">
-            Admin<span className="text-primary">.</span>
-          </h1>
-          <p className="text-[10px] text-muted uppercase tracking-widest font-bold mt-1">
-            Control Center
-          </p>
+    <div className="min-h-[100dvh] bg-background text-foreground">
+      {/* Big screens: sidebar */}
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-border bg-sidebar lg:flex">
+        <div className="px-5 py-5">
+          <p className="text-lg font-bold">IP~Cosy admin</p>
+          <p className="text-xs text-muted-foreground">Only you can see this</p>
         </div>
-
-        <nav className="flex-1 p-6 space-y-1 overflow-y-auto">
-          {navItems.map((item) => {
-            const active = isActive(item.href);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-all font-semibold text-sm ${
-                  active
-                    ? "bg-primary text-white shadow-lg scale-105"
-                    : "text-muted-foreground hover:bg-primary/10 hover:text-foreground"
-                }`}
-              >
-                <span className="text-lg w-6 text-center">{item.icon}</span>
-                <span>{item.name}</span>
-                {active && <span className="ml-auto text-lg">→</span>}
-              </Link>
-            );
-          })}
+        <nav className="flex-1 space-y-1 overflow-y-auto px-3">
+          {NAV.map(({ name, href, icon: Icon }) => (
+            <Link
+              key={href}
+              href={href}
+              className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors ${
+                active(href) ? "bg-[var(--accent-soft)] text-[var(--accent-ink)]" : "text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground"
+              }`}
+            >
+              <Icon className="h-5 w-5" />
+              {name}
+            </Link>
+          ))}
         </nav>
-
-        <div className="p-6 border-t border-border">
-          <Link
-            href="/"
-            className="flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-semibold text-muted-foreground hover:bg-red-500/10 hover:text-red-500 transition-all"
-          >
-            <LogOut className="w-4 h-4" />
-            Exit Dashboard
-          </Link>
-        </div>
+        <Link href="/" className="m-3 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground">
+          <LogOut className="h-5 w-5" /> Back to chats
+        </Link>
       </aside>
 
-      {/* Mobile Header */}
-      <div className="lg:hidden fixed top-0 left-0 right-0 h-16 bg-sidebar border-b border-border z-40 flex items-center justify-between px-4">
-        <Link href="/admin" className="font-black text-lg">
-          Admin<span className="text-primary">.</span>
-        </Link>
-        
-        <button
-          onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-          className="p-2 hover:bg-primary/10 rounded-lg transition-colors lg:hidden"
-        >
-          {mobileMenuOpen ? (
-            <X className="w-6 h-6" />
-          ) : (
-            <Menu className="w-6 h-6" />
-          )}
-        </button>
-      </div>
-
-      {/* Mobile Menu Drawer */}
-      {mobileMenuOpen && (
-        <div className="lg:hidden fixed inset-0 top-16 bg-sidebar/95 backdrop-blur-sm z-30 p-4 overflow-y-auto">
-          <nav className="space-y-2">
-            {navItems.map((item) => {
-              const active = isActive(item.href);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-all font-semibold text-sm ${
-                    active
-                      ? "bg-primary text-white shadow-lg"
-                      : "text-muted-foreground hover:bg-primary/10 hover:text-foreground"
-                  }`}
-                >
-                  <span className="text-lg">{item.icon}</span>
-                  <span className="flex-1">{item.name}</span>
-                  {active && <span className="text-lg">→</span>}
-                </Link>
-              );
-            })}
-          </nav>
-
-          <div className="mt-6 pt-6 border-t border-border">
-            <Link
-              href="/"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-semibold text-red-500 hover:bg-red-500/10 transition-all"
-            >
-              <LogOut className="w-4 h-4" />
-              Exit Dashboard
-            </Link>
+      {/* Phones and tablets: top bar with sections that scroll sideways */}
+      <header className="sticky top-0 z-40 border-b border-border bg-sidebar lg:hidden">
+        <div className="flex items-center gap-2 px-4 pb-1 pt-3">
+          <p className="flex-1 text-lg font-bold">IP~Cosy admin</p>
+          <Link href="/" className="flex items-center gap-1 rounded-full px-2 py-1 text-sm font-semibold text-muted-foreground">
+            <LogOut className="h-4 w-4" /> Exit
+          </Link>
+        </div>
+        <nav className="overflow-x-auto px-2 pb-2 [scrollbar-width:none]" aria-label="Admin sections">
+          <div className="flex w-max gap-1">
+            {NAV.map(({ name, href, icon: Icon }) => (
+              <Link
+                key={href}
+                href={href}
+                aria-current={active(href) ? "page" : undefined}
+                className={`flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-semibold transition-colors ${
+                  active(href) ? "bg-[var(--accent-soft)] text-[var(--accent-ink)]" : "text-muted-foreground"
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                {name}
+              </Link>
+            ))}
           </div>
-        </div>
-      )}
+        </nav>
+      </header>
 
-      {/* Content Area */}
-      <main className="flex-1 lg:ml-72 p-4 md:p-8 pt-20 md:pt-12 lg:pt-8 min-h-screen bg-background/50">
-        <div className="max-w-6xl mx-auto animate-in fade-in slide-in-from-bottom-4 duration-500">
-          {children}
-        </div>
+      <main className="min-w-0 lg:pl-64">
+        <div className="mx-auto w-full max-w-5xl space-y-5 px-4 py-5 pb-[calc(24px+env(safe-area-inset-bottom))] md:px-6 lg:py-8">{children}</div>
       </main>
     </div>
   );
