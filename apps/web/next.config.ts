@@ -22,7 +22,12 @@ const nextConfig: NextConfig = {
     ],
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    // Mock branch only: let the layout-check page frame the admin mock (same site).
+    const frameable = securityHeaders.filter((h) => h.key !== "X-Frame-Options" && h.key !== "Content-Security-Policy").concat({ key: "X-Frame-Options", value: "SAMEORIGIN" });
+    return [
+      { source: "/((?!admin-mock).*)", headers: securityHeaders },
+      { source: "/admin-mock", headers: frameable },
+    ];
   },
 };
 
