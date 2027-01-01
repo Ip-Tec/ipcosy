@@ -110,7 +110,7 @@ export function ownerPushFor(event: AlertEvent, prefs: OwnerAlertPrefs): OwnerPu
       reason: "owner_request",
       title: clip(`${event.agent.name} needs ${need}`, 80),
       body: clip(event.title, 140),
-      url: "/my-ai",
+      url: "/my-ai?tab=alerts",
       tag: `request-${event.agent.id}-${event.at.getTime()}`,
       urgency: "high",
     };

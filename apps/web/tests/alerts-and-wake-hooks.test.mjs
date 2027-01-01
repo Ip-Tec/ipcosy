@@ -35,7 +35,7 @@ test('owner phone: only approval/help and @owner by default', () => {
   assert.equal(req.reason, 'owner_request');
   assert.equal(req.title, 'ChatGPT needs your approval');
   assert.equal(req.urgency, 'high');
-  assert.equal(req.url, '/my-ai');
+  assert.equal(req.url, '/my-ai?tab=alerts');
   assert.equal(ownerPushFor({ kind: 'task_assigned', ownerUserId: 'u1', taskId: 'k', title: 'x', assigneeId: 'a2', by: msg().author, at }, quiet), null);
 });
 
