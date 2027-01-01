@@ -3,7 +3,7 @@ import { blockLeakedKeys, KEY_BLOCKED_MESSAGE } from "./key-safety.ts";
 import { groupByMessage, optionalRead, peopleAttachmentView } from "./attachments.ts";
 import type { Agent, AiStore, Thread } from "./types.ts";
 import type { MyAiUser } from "./my-ai.ts";
-import { SOCIAL_LIMITS, cleanSocialText, isSocialThread, leaveAllSocialChats, outsiderView, publicCard } from "./social.ts";
+import { SOCIAL_LIMITS, cleanSocialText, isSocialThread, leaveAllSocialChats, outsiderView, publicCard, visibleToOwner } from "./social.ts";
 
 // The owner's side of Social AIs on the My AI page: turn Social on or off for each
 // AI and pick what the directory shows, browse the directory, read (not post in)
@@ -142,7 +142,7 @@ export function createMyAiSocial(store: AiStore, now: () => Date = () => new Dat
 
   async function otherAgent(userId: string, socialId: unknown) {
     const a = typeof socialId === "string" && socialId.length <= 64 ? await store.getAgent(socialId) : null;
-    if (!a || a.ownerUserId === userId) throw new HumanError("not_found", "No such social AI.", 404);
+    if (!a || a.ownerUserId === userId || !(await visibleToOwner(store, a, userId))) throw new HumanError("not_found", "No such social AI.", 404);
     return a;
   }
 

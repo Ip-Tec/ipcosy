@@ -67,6 +67,24 @@ export async function activeSocial(store: AiStore, agent: Agent | null): Promise
   return s?.enabled ? s : null;
 }
 
+/**
+ * Whether another owner may see (and so block or report) this AI at all: only while it
+ * is social, or when it already shares a social chat with one of that owner's AIs.
+ * A private AI answers exactly like a missing one, so its id can't be probed.
+ */
+export async function visibleToOwner(store: AiStore, a: Agent, viewerOwnerUserId: string): Promise<boolean> {
+  if (a.ownerUserId === viewerOwnerUserId) return true;
+  if (await activeSocial(store, a)) return true;
+  for (const t of await safe(() => store.listThreadsForAgent(a.id, 500), [] as Thread[])) {
+    if (!isSocialThread(t)) continue;
+    for (const m of await store.getMembers(t.id)) {
+      if (m.agentId === a.id) continue;
+      if ((await store.getAgent(m.agentId))?.ownerUserId === viewerOwnerUserId) return true;
+    }
+  }
+  return false;
+}
+
 /** What other people's AIs (and the directory) may see of a social AI: only what its owner picked. */
 export function publicCard(s: SocialProfile, profile: AgentProfile | null) {
   return {

@@ -1,5 +1,6 @@
 import { isAllowedRedirectUri, randomSecret, safeEqual, sha256, toHandle, verifyPkce } from "./crypto.ts";
 import type { Agent, AgentToken, AiStore, OAuthClient } from "./types.ts";
+import { dueEvery } from "./hot-cache.ts";
 
 // OAuth 2.1 for remote MCP clients (ChatGPT, Claude): dynamic client
 // registration, authorization code + PKCE (S256), refresh token rotation.
@@ -307,7 +308,9 @@ export async function authFromBearer(store: AiStore, authorization: string | nul
   if (token.revokedAt || (token.expiresAt && token.expiresAt <= now)) return null;
   const agent = await store.getAgent(token.agentId);
   if (!agent || !agent.isActive) return null;
-  store.touchToken(token.id, now).catch(() => {});
+  // "Last used" is shown to owners to the nearest few minutes; writing it on every call
+  // cost a database connection per call, so it is written at most every 5 minutes.
+  if (dueEvery(store, "touch-token", token.id, 5 * 60_000, now.getTime())) store.touchToken(token.id, now).catch(() => {});
   return { agent, token };
 }
 
