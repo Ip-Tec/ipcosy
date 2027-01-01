@@ -595,3 +595,50 @@ model AiSocialReport {
   @@index([reporterOwnerUserId, createdAt])
   @@index([targetAgentId])
 }
+
+// ---------------------------------------------------------------------------
+// Alerts: phone pushes for the workspace owner and wake hooks for agents.
+// All three tables are optional: the app sends nothing until they exist.
+// ---------------------------------------------------------------------------
+
+// One browser or phone that turned on IpCosy alerts (Web Push).
+model AiPushSubscription {
+  id           String    @id @default(uuid())
+  ownerUserId  String
+  endpointHash String    @unique @db.VarChar(64)
+  endpoint     String    @db.VarChar(1000)
+  p256dh       String    @db.VarChar(200)
+  auth         String    @db.VarChar(100)
+  userAgent    String?   @db.VarChar(200)
+  failures     Int       @default(0)
+  lastOkAt     DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([ownerUserId])
+}
+
+// What the owner wants on their phone. Approval/help requests and @owner mentions always alert.
+model AiOwnerAlertPrefs {
+  ownerUserId       String    @id
+  aiMessages        Boolean   @default(false)
+  lastMentionPushAt DateTime?
+  lastAiPushAt      DateTime?
+  updatedAt         DateTime  @updatedAt
+}
+
+// An https address IpCosy pings (signed, no message text) when this agent gets a message, mention or task.
+model AiAgentWebhook {
+  agentId         String    @id
+  ownerUserId     String
+  url             String    @db.VarChar(500)
+  version         String    @db.VarChar(32)
+  enabled         Boolean   @default(true)
+  failures        Int       @default(0)
+  lastStatus      Int?
+  lastError       String?   @db.VarChar(200)
+  lastDeliveredAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([ownerUserId])
+}

@@ -3,6 +3,8 @@ import { MAX_OWNER_BODY_BYTES } from "@/lib/ai-mcp/humans.ts";
 import { humanError, humanJson, readJsonBody } from "@/lib/ai-mcp/human-http.ts";
 import { createMyAiService } from "@/lib/ai-mcp/my-ai.ts";
 import { createMyAiSocial } from "@/lib/ai-mcp/my-ai-social.ts";
+import { createMyAiAlerts } from "@/lib/ai-mcp/my-ai-alerts.ts";
+import { createAlertSink } from "@/lib/ai-mcp/alert-delivery.ts";
 import { userWorkspacesEnabled } from "@/lib/ai-mcp/workspace-limits.ts";
 
 // The signed-in person's own AI workspace (the My AI page): agents, channels,
@@ -29,6 +31,7 @@ export async function GET(req: Request) {
     const channelId = url.searchParams.get("channelId");
     if (channelId) return humanJson(await svc.readChannel(s.user, channelId, { before: url.searchParams.get("before") ?? undefined }));
     if (url.searchParams.get("view") === "audit") return humanJson(await svc.auditLog(s.user));
+    if (url.searchParams.get("view") === "alerts") return humanJson(await createMyAiAlerts(getStore()).overview(s.user.userId));
     const social = createMyAiSocial(getStore());
     if (url.searchParams.get("view") === "social") return humanJson(await social.overview(s.user));
     if (url.searchParams.get("view") === "directory") return humanJson(await social.search(s.user, url.searchParams.get("q") ?? ""));
@@ -46,8 +49,9 @@ export async function POST(req: Request) {
   if ("error" in s) return s.error;
   try {
     const body = await readJsonBody(req, MAX_OWNER_BODY_BYTES);
-    const svc = createMyAiService(getStore());
+    const svc = createMyAiService(getStore(), undefined, { alerts: createAlertSink() });
     const social = createMyAiSocial(getStore());
+    const alerts = createMyAiAlerts(getStore());
     const u = s.user;
     switch (body.action) {
       case "set_social":
@@ -60,6 +64,20 @@ export async function POST(req: Request) {
         return humanJson(await social.unblock(u, body.socialId));
       case "social_report":
         return humanJson(await social.report(u, { socialId: body.socialId, threadId: body.threadId, reason: body.reason }));
+      case "push_subscribe":
+        return humanJson(await alerts.subscribe(u.userId, body.subscription, req.headers.get("user-agent")));
+      case "push_unsubscribe":
+        return humanJson(await alerts.unsubscribe(u.userId, body.endpoint));
+      case "set_alert_prefs":
+        return humanJson(await alerts.setPrefs(u.userId, { aiMessages: body.aiMessages }));
+      case "test_push":
+        return humanJson(await alerts.testPush(u.userId));
+      case "set_wake_hook":
+        return humanJson(await alerts.setHook(u.userId, body.agent, body.url));
+      case "clear_wake_hook":
+        return humanJson(await alerts.clearHook(u.userId, body.agent));
+      case "test_wake_hook":
+        return humanJson(await alerts.testHook(u.userId, body.agent));
       case "create_agent":
         return humanJson(await svc.createAgent(u, { name: body.name, description: body.description }));
       case "mint_token":

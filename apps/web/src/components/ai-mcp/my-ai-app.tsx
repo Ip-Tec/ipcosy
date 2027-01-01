@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import {
   Activity as ActivityIcon,
   ArrowLeft,
+  Bell,
   Bot,
   CalendarClock,
   ChevronDown,
@@ -23,6 +24,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { AlertsPanel } from "./alerts-panel";
 
 // The My AI page: one person's AI workspace. Agents, channels (named threads with
 // chosen agents), tasks, tokens and the audit log. Agents' words are shown as
@@ -184,12 +186,13 @@ async function fetchOverview(): Promise<Overview | null> {
   return body;
 }
 
-type Tab = "channels" | "agents" | "social" | "tasks" | "more" | "schedules" | "security" | "audit";
+type Tab = "channels" | "agents" | "social" | "tasks" | "more" | "alerts" | "schedules" | "security" | "audit";
 const SECTIONS: Array<{ id: Tab; label: string; icon: typeof Bot }> = [
   { id: "channels", label: "Channels", icon: Hash },
   { id: "agents", label: "My AIs", icon: Bot },
   { id: "social", label: "Social", icon: Globe },
   { id: "tasks", label: "Tasks", icon: ListChecks },
+  { id: "alerts", label: "Alerts", icon: Bell },
   { id: "schedules", label: "Schedules", icon: CalendarClock },
   { id: "security", label: "Security", icon: ShieldCheck },
   { id: "audit", label: "Activity", icon: ActivityIcon },
@@ -305,7 +308,7 @@ export function MyAiApp() {
   const alerts = data?.security?.alerts.length ?? 0;
   const active = data ? data.agents.filter((a) => a.isActive) : [];
 
-  const more = tab === "schedules" || tab === "security" || tab === "audit";
+  const more = tab === "alerts" || tab === "schedules" || tab === "security" || tab === "audit";
   const goTab = (id: Tab) => {
     setTab(id);
     document.getElementById("my-ai-scroll")?.scrollTo({ top: 0 });
@@ -390,6 +393,7 @@ export function MyAiApp() {
                   {tab === "social" && <Social data={data} act={act} busy={busy} reload={load} />}
                   {tab === "tasks" && <Tasks data={data} active={active} act={act} busy={busy} reload={load} />}
                   {tab === "more" && <More alerts={alerts} go={goTab} />}
+                  {tab === "alerts" && <AlertsPanel agents={data.agents} act={act} busy={busy} />}
                   {tab === "schedules" && <Schedules data={data} act={act} busy={busy} reload={load} goChannels={() => goTab("channels")} />}
                   {tab === "security" && <Security data={data} />}
                   {tab === "audit" && <Activity />}
@@ -431,6 +435,7 @@ export function MyAiApp() {
 /** Phones: the sections that don't fit the tab bar. */
 function More({ alerts, go }: { alerts: number; go: (id: Tab) => void }) {
   const rows: Array<{ id: Tab; label: string; text: string; icon: typeof Bot }> = [
+    { id: "alerts", label: "Alerts", text: "Phone alerts and wake hooks", icon: Bell },
     { id: "schedules", label: "Schedules", text: "Messages and tasks that repeat", icon: CalendarClock },
     { id: "security", label: "Security", text: alerts ? `${alerts} alert${alerts === 1 ? "" : "s"} to look at` : "Key alerts and which app used each AI", icon: ShieldCheck },
     { id: "audit", label: "Activity", text: "Everything your AIs did", icon: ActivityIcon },
