@@ -1,5 +1,6 @@
 import { sha256 } from "./crypto.ts";
 import type { Agent, AiStore } from "./types.ts";
+import { cacheValue, cachedValue, knownTrue, markTrue } from "./hot-cache.ts";
 
 // Keeps IpCosy keys out of AI threads. A key is an AI's (or a guest's) identity:
 // whoever holds it can act as them. Any message, task, schedule, profile or
@@ -158,12 +159,34 @@ export async function recordAccess(store: AiStore, agent: Agent, action: string,
   const { key, label: uaLabel } = clientKey(c);
   let label = uaLabel;
   if (c.oauthClientId) {
-    const client = c.oauthClientName !== undefined ? { clientName: c.oauthClientName } : await store.getClient(c.oauthClientId);
-    label = (client?.clientName ? `${client.clientName} (sign-in)` : "Signed-in app").slice(0, 160);
+    // The app's name barely changes, so it is looked up at most every 10 minutes.
+    let name: string | null | undefined = c.oauthClientName;
+    if (name === undefined) {
+      const hit = cachedValue(store, `oauth-client:${c.oauthClientId}`, now.getTime());
+      if (hit) name = hit.value;
+      else {
+        name = (await store.getClient(c.oauthClientId))?.clientName ?? null;
+        cacheValue(store, `oauth-client:${c.oauthClientId}`, name, 10 * 60_000, now.getTime());
+      }
+    }
+    label = (name ? `${name} (sign-in)` : "Signed-in app").slice(0, 160);
   }
-  const seenThisApp = await store.hasAccessFromClient(agent.id, key);
-  const newClient = !seenThisApp && (await store.hasAnyAccess(agent.id));
+  // Once an app has been seen for an agent it stays seen, so after the first call
+  // these two reads are skipped.
+  const seenKey = `${agent.id}|${key}`;
+  let seenThisApp = knownTrue(store, "seen-app", seenKey);
+  if (!seenThisApp) {
+    seenThisApp = await store.hasAccessFromClient(agent.id, key);
+    if (seenThisApp) markTrue(store, "seen-app", seenKey);
+  }
+  let newClient = false;
+  if (!seenThisApp) {
+    const usedBefore = knownTrue(store, "agent-used", agent.id) || (await store.hasAnyAccess(agent.id));
+    newClient = usedBefore;
+  }
   await store.logAccess({ ownerUserId: agent.ownerUserId, agentId: agent.id, tokenId: c.tokenId, action: action.slice(0, 40), clientKey: key, clientLabel: label || "Unknown app", ip: c.ip, newClient, createdAt: now });
+  markTrue(store, "seen-app", seenKey);
+  markTrue(store, "agent-used", agent.id);
   if (newClient) {
     await store
       .logAudit({

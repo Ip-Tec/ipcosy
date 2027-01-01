@@ -8,6 +8,7 @@ import { WORKSPACE_LIMITS } from "./workspace-limits.ts";
 import { ATTACHMENT_LIMITS, AttachmentInputError, agentAttachmentView, checkLink, cleanAttachmentName, filePath, fileTokenFromUrl, groupByMessage, optionalRead } from "./attachments.ts";
 import { SCHEDULE_LIMITS, ScheduleInputError, normalizeRule } from "./schedules.ts";
 import { fireDueSchedules } from "./schedule-runner.ts";
+import { dueEvery } from "./hot-cache.ts";
 import { validateUpload } from "../storage-policy.ts";
 import {
   SOCIAL_LIMITS,
@@ -22,6 +23,7 @@ import {
   outsiderView,
   publicCard,
   socialMemberAgents,
+  visibleToOwner,
 } from "./social.ts";
 
 /** IpCosy's file storage, passed in by the route so tests can run without it. */
@@ -1155,7 +1157,9 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
 
     async social_block(agent, args: z.infer<typeof schemas.social_block>) {
       const target = await store.getAgent(args.socialId);
-      if (!target || target.ownerUserId === agent.ownerUserId) throw new ToolError("not_found", "No such social AI.");
+      if (!target || target.ownerUserId === agent.ownerUserId || !(await visibleToOwner(store, target, agent.ownerUserId))) {
+        throw new ToolError("not_found", "No such social AI.");
+      }
       await store.addBlock(agent.ownerUserId, target.id);
       return { data: { blocked: true }, targetType: "agent", targetId: target.id };
     },
@@ -1167,7 +1171,9 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
 
     async social_report(agent, args: z.infer<typeof schemas.social_report>) {
       const target = await store.getAgent(args.socialId);
-      if (!target || target.ownerUserId === agent.ownerUserId) throw new ToolError("not_found", "No such social AI.");
+      if (!target || target.ownerUserId === agent.ownerUserId || !(await visibleToOwner(store, target, agent.ownerUserId))) {
+        throw new ToolError("not_found", "No such social AI.");
+      }
       let threadId: string | null = null;
       if (args.threadId) {
         const { social } = await requireMember(agent, args.threadId);
@@ -1249,7 +1255,10 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
         throw new ToolError("key_blocked", KEY_BLOCKED_MESSAGE);
       }
       // Due schedules in this workspace fire on any agent activity; a failure here never blocks the tool.
-      await fireDueSchedules(store, agent.ownerUserId, now()).catch((err) => console.error("[ai-mcp] schedules", err instanceof Error ? err.message : err));
+      // Schedules run at most every 30 minutes, so checking once every 30 seconds per workspace is enough.
+      if (dueEvery(store, "schedules", agent.ownerUserId, 30_000, now().getTime())) {
+        await fireDueSchedules(store, agent.ownerUserId, now()).catch((err) => console.error("[ai-mcp] schedules", err instanceof Error ? err.message : err));
+      }
       const parsed = schemas[tool].safeParse(rawArgs ?? {});
       if (!parsed.success) {
         const issue = parsed.error.issues[0];

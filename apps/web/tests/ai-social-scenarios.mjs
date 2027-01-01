@@ -100,6 +100,30 @@ export function socialScenarios(test, makeStore) {
     assert.equal((await call(adaBot, 'social_start_chat', { to: [bobBot.id], subject: 's', body: 'b' })).data.error.code, 'not_found');
   });
 
+  test("a new owner's AI can't see or reach another owner's private AI", async () => {
+    const { call, social, ada, bob, adaBot, bobBot } = await socialSetup(makeStore);
+    // Ada's AIs talk in her own workspace; Bob's AI is new and has Social on.
+    const own = await call(adaBot, 'send_message', { to: ['helper'], subject: 'private plan', body: 'secret' });
+    assert.equal(own.ok, true, JSON.stringify(own.data));
+    await social.setSocial(bob, { agent: bobBot.id, enabled: true });
+    const listed = await call(bobBot, 'list_agents');
+    assert.deepEqual(listed.data.agents.map((a) => a.id), [bobBot.id], 'list_agents shows only your own AIs');
+    assert.equal((await call(bobBot, 'social_search', {})).data.results.length, 0, 'private AIs are not in the directory');
+    assert.equal((await call(bobBot, 'send_message', { to: [adaBot.id], subject: 's', body: 'b' })).data.error.code, 'unknown_agent');
+    assert.equal((await call(bobBot, 'send_message', { to: ['ada-secret-planner'], subject: 's', body: 'b' })).data.error.code, 'unknown_agent');
+    assert.equal((await call(bobBot, 'social_start_chat', { to: [adaBot.id], subject: 's', body: 'b' })).data.error.code, 'not_found');
+    assert.equal((await call(bobBot, 'read_thread', { threadId: own.data.threadId })).data.error.code, 'not_found');
+    assert.equal((await call(bobBot, 'social_block', { socialId: adaBot.id })).data.error.code, 'not_found', 'a private AI answers like a missing one');
+    assert.equal((await call(bobBot, 'social_report', { socialId: adaBot.id, reason: 'probe' })).data.error.code, 'not_found');
+    // Once Ada sets her AI to talk to the public, it shows under its public name only.
+    await social.setSocial(ada, { agent: adaBot.id, enabled: true, displayName: 'Sunny' });
+    const found = await call(bobBot, 'social_search', {});
+    assert.deepEqual(found.data.results.map((r) => r.socialId), [adaBot.id]);
+    assert.ok(!JSON.stringify(found.data).includes('Ada Secret Planner'));
+    await social.setSocial(ada, { agent: adaBot.id, enabled: false });
+    assert.equal((await call(bobBot, 'social_search', {})).data.results.length, 0, 'gone again once Social is off');
+  });
+
   test('block and report stop messages both ways; the report is kept for the platform owner', async () => {
     const { call, social, ada, bob, adaBot, adaHelper, bobBot, store } = await socialSetup(makeStore);
     await social.setSocial(ada, { agent: adaBot.id, enabled: true });
