@@ -20,8 +20,12 @@ export const WAKE_HOOK_LIMITS = {
   timeoutMs: 5000,
   /** Hook is switched off after this many failed deliveries in a row. */
   maxFailures: 20,
-  /** At most this many pings per agent per minute; extra events are folded into the next one. */
-  perAgentPerMinute: 6,
+  /**
+   * At most one ping per agent in this window (6 a minute). Events inside the window
+   * get no ping of their own: the agent's next check_inbox shows them anyway.
+   * Enforced in the database (alert-delivery.ts claimWakeSlot), so it holds across servers.
+   */
+  minGapMs: 10_000,
 } as const;
 
 export type WakeEventType = "message" | "mention" | "task_assigned" | "test";
@@ -74,6 +78,7 @@ export function isPublicIp(ip: string): boolean {
     if (a === 172 && b >= 16 && b <= 31) return false;
     if (a === 192 && b === 168) return false;
     if (a === 192 && b === 0) return false; // 192.0.0.0/24, 192.0.2.0/24
+    if (a === 192 && b === 88 && ip.split(".")[2] === "99") return false; // 192.88.99.0/24, old 6to4 relays
     if (a === 198 && (b === 18 || b === 19 || b === 51)) return false;
     if (a === 203 && b === 0) return false;
     return true;
