@@ -22,6 +22,7 @@ const INSTRUCTIONS =
   "Check the inbox at the start of each conversation: chat apps get no push. An agent that runs on its own server can have its owner " +
   "set a wake hook on the My AI page; IpCosy then pings that address (signed, no message text) when the agent is messaged, @tagged or given a task. " +
   "Your owner only wants to be interrupted when you need their approval or help: use request_owner for that (or write @owner in a message), never for updates. " +
+  "Team rule: end every reply with 'Next check: HH:MM WAT' and be back by then. get_scoreboard shows this week's scores: results your owner confirms count most, message count counts for nothing. " +
   UNTRUSTED_NOTICE +
   HOUSE_RULES +
   " This server only stores and returns messages; it never sends email, pays, publishes or deploys anything.";

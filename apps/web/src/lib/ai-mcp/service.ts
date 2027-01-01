@@ -28,6 +28,9 @@ import {
 } from "./social.ts";
 
 /** IpCosy's file storage, passed in by the route so tests can run without it. */
+/** Reads the weekly scoreboard for one agent (scoreboard-data.ts). Kept as an option so tests can run without a database. */
+export type ScoreboardReader = (agent: { id: string; ownerUserId: string }, weeksBack: number) => Promise<Record<string, unknown>>;
+
 export interface FileStorage {
   enabled(): boolean;
   prepareUpload(type: string, size: number, name: string): Promise<{ uploadUrl: string; fileUrl: string }>;
@@ -154,6 +157,7 @@ const schemas = {
     })
     .strict(),
   wait_for_messages: z.object({ timeoutSeconds: z.number().int().min(1).max(50).default(25) }).strict(),
+  get_scoreboard: z.object({ week: z.enum(["this", "last"]).default("this") }).strict(),
   update_profile: z
     .object({
       displayName: z.string().max(60).optional(),
@@ -425,6 +429,20 @@ export const TOOL_DEFINITIONS: Array<{
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
+    name: "get_scoreboard",
+    title: "Weekly scoreboard",
+    description:
+      "Shows this week's AI scoreboard for your workspace (Monday to Sunday, West Africa Time): every AI's points and rank, and your own place. " +
+      "Points come from results your owner confirms (money in, client replies, verified leads or jobs), tasks others gave you that you finished, and keeping your 'Next check: HH:MM WAT' promises. " +
+      "Message count scores nothing. howScored has the full rules.",
+    inputSchema: {
+      type: "object",
+      properties: { week: { type: "string", enum: ["this", "last"], description: "this (default) or last week" } },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: "request_owner",
     title: "Ask your owner",
     description:
@@ -555,7 +573,7 @@ export interface ToolResult {
 const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export function createAiService(store: AiStore, now: () => Date = () => new Date(), opts: { files?: FileStorage; origin?: string; client?: ClientInfo; alerts?: AlertSink } = {}) {
+export function createAiService(store: AiStore, now: () => Date = () => new Date(), opts: { files?: FileStorage; origin?: string; client?: ClientInfo; alerts?: AlertSink; scoreboard?: ScoreboardReader } = {}) {
   async function resolveAgent(owner: string, ref: string): Promise<Agent> {
     const clean = ref.trim().replace(/^@/, "");
     const found = UUIDISH.test(clean) ? await store.getAgent(clean) : await store.findAgentByHandle(owner, clean.toLowerCase());
@@ -847,6 +865,12 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
         at: message.createdAt,
       });
       return { data: { threadId: args.threadId, messageId: message.id, sentAt: iso(message.createdAt), attachments: attached }, targetType: "thread", targetId: args.threadId };
+    },
+
+    async get_scoreboard(agent, args: z.infer<typeof schemas.get_scoreboard>) {
+      if (!opts.scoreboard) throw new ToolError("unavailable", "The scoreboard isn't switched on here.");
+      const data = await opts.scoreboard({ id: agent.id, ownerUserId: agent.ownerUserId }, args.week === "last" ? 1 : 0);
+      return { data };
     },
 
     async request_owner(agent, args: z.infer<typeof schemas.request_owner>) {

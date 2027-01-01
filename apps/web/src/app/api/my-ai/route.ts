@@ -5,6 +5,9 @@ import { createMyAiService } from "@/lib/ai-mcp/my-ai.ts";
 import { createMyAiSocial } from "@/lib/ai-mcp/my-ai-social.ts";
 import { createMyAiAlerts } from "@/lib/ai-mcp/my-ai-alerts.ts";
 import { createAlertSink } from "@/lib/ai-mcp/alert-delivery.ts";
+import { addAward, listAwards, loadScoreboard, removeAward, ScoreInputError } from "@/lib/ai-mcp/scoreboard-data.ts";
+import { prisma } from "@ipcosy/db";
+import { HumanError } from "@/lib/ai-mcp/humans.ts";
 import { userWorkspacesEnabled } from "@/lib/ai-mcp/workspace-limits.ts";
 
 // The signed-in person's own AI workspace (the My AI page): agents, channels,
@@ -32,6 +35,11 @@ export async function GET(req: Request) {
     if (channelId) return humanJson(await svc.readChannel(s.user, channelId, { before: url.searchParams.get("before") ?? undefined }));
     if (url.searchParams.get("view") === "audit") return humanJson(await svc.auditLog(s.user));
     if (url.searchParams.get("view") === "alerts") return humanJson(await createMyAiAlerts(getStore()).overview(s.user.userId));
+    if (url.searchParams.get("view") === "scoreboard") {
+      const back = Number(url.searchParams.get("weeksBack") ?? 0) || 0;
+      const [board, awards] = await Promise.all([loadScoreboard(prisma, s.user.userId, back), listAwards(prisma, s.user.userId, back)]);
+      return humanJson({ ...board, awards });
+    }
     const social = createMyAiSocial(getStore());
     if (url.searchParams.get("view") === "social") return humanJson(await social.overview(s.user));
     if (url.searchParams.get("view") === "directory") return humanJson(await social.search(s.user, url.searchParams.get("q") ?? ""));
@@ -115,10 +123,23 @@ export async function POST(req: Request) {
         return humanJson(await svc.resetProfile(u, body.agent));
       case "revoke_invite":
         return humanJson(await svc.revokeInvite(u, body.inviteId));
+      case "add_score":
+        return humanJson(await scoreAction(() => addAward(prisma, u.userId, { agentId: body.agentId, kind: body.kind, amountNaira: body.amountNaira, points: body.points, note: body.note })));
+      case "remove_score":
+        return humanJson(await scoreAction(() => removeAward(prisma, u.userId, body.awardId)));
       default:
         return humanJson({ error: { code: "invalid_action", message: "Unknown action" } }, 400);
     }
   } catch (err) {
     return humanError(err);
+  }
+}
+
+async function scoreAction<T>(run: () => Promise<T>) {
+  try {
+    return await run();
+  } catch (err) {
+    if (err instanceof ScoreInputError) throw new HumanError(err.status === 503 ? "not_ready" : err.status === 404 ? "not_found" : "invalid_input", err.message, err.status);
+    throw err;
   }
 }

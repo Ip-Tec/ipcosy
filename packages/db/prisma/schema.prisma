@@ -642,3 +642,19 @@ model AiAgentWebhook {
 
   @@index([ownerUserId])
 }
+
+// Result points the owner gives an AI on the weekly scoreboard (money in, a client reply,
+// a verified lead or job, a penalty for an unverified claim, or a bonus). Only the owner adds these.
+model AiScoreAward {
+  id          String   @id @default(uuid())
+  ownerUserId String
+  agentId     String
+  kind        String   @db.VarChar(20)
+  points      Int
+  amountNaira Int?
+  note        String?  @db.VarChar(300)
+  createdAt   DateTime @default(now())
+
+  @@index([ownerUserId, createdAt])
+  @@index([agentId, createdAt])
+}
