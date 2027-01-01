@@ -4,6 +4,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { captureMessageMetadata } from "@/lib/metadata";
 import { createNotification } from "@/lib/notifications";
+import { queueChatPush } from "@/lib/chat-push-delivery";
 import { validateSharedCity } from "@/lib/shared-city";
 import { findOrCreateGuest } from "@/lib/guest";
 
@@ -217,6 +218,8 @@ export async function POST(req: Request) {
       messageId: message.id,
       chatId: chatId,
     });
+
+    queueChatPush({ chatId, senderId, senderName: "Anonymous", isAnonymous: true, text: content || "", hasFile: !!fileUrl });
 
     return NextResponse.json({ success: true });
   } catch (error) {

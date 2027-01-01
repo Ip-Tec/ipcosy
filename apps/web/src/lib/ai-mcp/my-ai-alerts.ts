@@ -2,8 +2,9 @@ import { randomBytes } from "node:crypto";
 import { prisma } from "@ipcosy/db";
 import { HumanError } from "./humans.ts";
 import type { AiStore } from "./types.ts";
-import { endpointHash, pushToOwner, wakeAgent } from "./alert-delivery.ts";
-import { isKnownPushEndpoint, vapidFromEnv } from "./webpush.ts";
+import { pushToOwner, wakeAgent } from "./alert-delivery.ts";
+import { vapidFromEnv } from "./webpush.ts";
+import { PushInputError, subscribeDevice, unsubscribeDevice } from "../push-devices.ts";
 import { checkHookUrl, hookSecret, serverHookKey, WakeHookInputError } from "./wake-hooks.ts";
 
 // The owner's side of alerts, used by the My AI page:
@@ -68,35 +69,11 @@ export function createMyAiAlerts(store: AiStore, db: Db = prisma) {
   }
 
   async function subscribe(userId: string, raw: unknown, userAgent: string | null) {
-    const sub = (raw && typeof raw === "object" ? raw : {}) as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
-    const endpoint = typeof sub.endpoint === "string" ? sub.endpoint : "";
-    const p256dh = typeof sub.keys?.p256dh === "string" ? sub.keys.p256dh : "";
-    const auth = typeof sub.keys?.auth === "string" ? sub.keys.auth : "";
-    if (!isKnownPushEndpoint(endpoint) || endpoint.length > 1000) throw new HumanError("invalid_input", "This browser's push address isn't supported.");
-    if (!/^[A-Za-z0-9_-]{80,100}$/.test(p256dh) || !/^[A-Za-z0-9_-]{16,30}$/.test(auth)) throw new HumanError("invalid_input", "This browser sent bad push keys.");
-    const hash = endpointHash(endpoint);
-    try {
-      const count = await db.aiPushSubscription.count({ where: { ownerUserId: userId } });
-      if (count >= 10) {
-        const oldest = await db.aiPushSubscription.findFirst({ where: { ownerUserId: userId }, orderBy: { createdAt: "asc" } });
-        if (oldest) await db.aiPushSubscription.delete({ where: { id: oldest.id } });
-      }
-      await db.aiPushSubscription.upsert({
-        where: { endpointHash: hash },
-        create: { ownerUserId: userId, endpointHash: hash, endpoint, p256dh, auth, userAgent: userAgent?.slice(0, 200) ?? null },
-        // A browser moving to another account re-subscribes here: the new owner takes it.
-        update: { ownerUserId: userId, p256dh, auth, failures: 0, userAgent: userAgent?.slice(0, 200) ?? null },
-      });
-    } catch {
-      throw new HumanError("not_ready", MISSING_TABLES, 503);
-    }
-    return { subscribed: true };
+    return asHuman(() => subscribeDevice(db, userId, raw, userAgent));
   }
 
   async function unsubscribe(userId: string, endpoint: unknown) {
-    if (typeof endpoint !== "string" || !endpoint) throw new HumanError("invalid_input", "Missing push address.");
-    const n = await db.aiPushSubscription.deleteMany({ where: { ownerUserId: userId, endpointHash: endpointHash(endpoint) } }).catch(() => ({ count: 0 }));
-    return { removed: n.count };
+    return asHuman(() => unsubscribeDevice(db, userId, endpoint));
   }
 
   async function setPrefs(userId: string, input: { aiMessages?: unknown }) {
@@ -162,6 +139,15 @@ export function createMyAiAlerts(store: AiStore, db: Db = prisma) {
   }
 
   return { overview, subscribe, unsubscribe, setPrefs, testPush, setHook, clearHook, testHook };
+}
+
+async function asHuman<T>(run: () => Promise<T>) {
+  try {
+    return await run();
+  } catch (err) {
+    if (err instanceof PushInputError) throw new HumanError(err.code, err.message, err.status);
+    throw err;
+  }
 }
 
 function safeHost(url: string) {

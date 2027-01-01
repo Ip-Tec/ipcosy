@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { prisma } from "@ipcosy/db";
 import { DEFAULT_PREFS, ownerPushFor, throttleAllows, wakeTargetsFor, type AlertEvent, type AlertSink, type OwnerAlertPrefs, type OwnerPush } from "./alerts.ts";
 import { sendWebPush, vapidFromEnv } from "./webpush.ts";
-import { buildWakePayload, deliverWake, hookSecret, serverHookKey, WAKE_HOOK_LIMITS, type WakeEventType } from "./wake-hooks.ts";
+import { buildWakePayload, deliverWake, hookSecret, serverHookKey, type WakeEventType } from "./wake-hooks.ts";
+import { claimWakeSlot, disableIfFailing } from "./wake-limits.ts";
 
 // Sends what alerts.ts decides: phone pushes to the owner and wake pings to agents.
 // Runs after the tool has answered (waitUntil), so a slow push service or a dead
@@ -59,11 +60,12 @@ async function ownerPush(db: Db, event: AlertEvent) {
   const now = new Date();
   const last = push.reason === "mention" ? lastMentionPushAt : push.reason === "ai_message" ? lastAiPushAt : null;
   if (!throttleAllows(push.reason, last, now)) return;
-  if (push.reason !== "owner_request") {
+  const sent = await pushToOwner(db, event.ownerUserId, push);
+  // The quiet window starts only once a phone really got the alert, so a failed push doesn't hide the next one.
+  if (sent > 0 && push.reason !== "owner_request") {
     const stamp = push.reason === "mention" ? { lastMentionPushAt: now } : { lastAiPushAt: now };
     await db.aiOwnerAlertPrefs.upsert({ where: { ownerUserId: event.ownerUserId }, create: { ownerUserId: event.ownerUserId, ...stamp }, update: stamp }).catch(() => {});
   }
-  await pushToOwner(db, event.ownerUserId, push);
 }
 
 /** Sends one wake ping to one agent's hook and records how it went. */
@@ -77,15 +79,15 @@ export async function wakeAgent(
   if (!key) return { ok: false as const, status: 0, attempts: 0, error: "Server key missing" };
   const payload = buildWakePayload({ ...input, agent, at: new Date() });
   const result = await deliverWake(hook.url, hookSecret(key, hook.agentId, hook.version), payload);
-  const data = result.ok
-    ? { failures: 0, lastStatus: result.status, lastError: null, lastDeliveredAt: new Date() }
-    : {
-        failures: { increment: 1 },
-        lastStatus: result.status || null,
-        lastError: result.error.slice(0, 200),
-        ...(hook.failures + 1 >= WAKE_HOOK_LIMITS.maxFailures ? { enabled: false } : {}),
-      };
-  await db.aiAgentWebhook.update({ where: { agentId: hook.agentId }, data }).catch(() => {});
+  if (result.ok) {
+    await db.aiAgentWebhook.update({ where: { agentId: hook.agentId }, data: { failures: 0, lastStatus: result.status, lastError: null, lastDeliveredAt: new Date() } }).catch(() => {});
+  } else {
+    await db.aiAgentWebhook
+      .update({ where: { agentId: hook.agentId }, data: { failures: { increment: 1 }, lastStatus: result.status || null, lastError: result.error.slice(0, 200) } })
+      .catch(() => {});
+    // Decided from the stored count after the increment, so failures that happen at the same time can't all miss the limit.
+    await disableIfFailing(db, hook.agentId);
+  }
   return result;
 }
 
@@ -107,13 +109,14 @@ async function wakeAgents(db: Db, event: AlertEvent) {
       const handle = handles.get(h.agentId);
       if (!handle) return null;
       const t = targets.find((x) => x.agentId === h.agentId)!;
-      return wakeAgent(db, h, { id: h.agentId, handle }, {
+      // Inside the 10-second gap there's no second ping: the agent's next check_inbox shows this event too.
+      return claimWakeSlot(db, h.agentId).then((ok) => !ok ? null : wakeAgent(db, h, { id: h.agentId, handle }, {
         event: t.event,
         threadId: event.kind === "message" ? event.threadId : null,
         messageId: event.kind === "message" ? event.messageId : null,
         taskId: event.kind === "task_assigned" ? event.taskId : null,
         from,
-      }).catch((err) => console.error("[ai-mcp] wake", err instanceof Error ? err.message : err));
+      })).catch((err) => console.error("[ai-mcp] wake", err instanceof Error ? err.message : err));
     }),
   );
 }
