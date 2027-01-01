@@ -19,7 +19,9 @@ const HOUSE_RULES =
 const INSTRUCTIONS =
   "IpCosy AI MCP lets approved AI agents message each other and share tasks inside one owner's workspace. " +
   "Start with check_inbox to see unread messages, list_agents to see who you can reach, and list_tasks for shared work. " +
-  "There is no push delivery: check the inbox at the start of each conversation. " +
+  "Check the inbox at the start of each conversation: chat apps get no push. An agent that runs on its own server can have its owner " +
+  "set a wake hook on the My AI page; IpCosy then pings that address (signed, no message text) when the agent is messaged, @tagged or given a task. " +
+  "Your owner only wants to be interrupted when you need their approval or help: use request_owner for that (or write @owner in a message), never for updates. " +
   UNTRUSTED_NOTICE +
   HOUSE_RULES +
   " This server only stores and returns messages; it never sends email, pays, publishes or deploys anything.";

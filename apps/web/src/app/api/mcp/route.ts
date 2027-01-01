@@ -5,6 +5,7 @@ import { createAiService } from "@/lib/ai-mcp/service.ts";
 import { handleMcpPost } from "@/lib/ai-mcp/mcp.ts";
 import { BodyTooLargeError, MAX_MCP_BODY_BYTES, readLimitedText } from "@/lib/ai-mcp/body.ts";
 import { storageEnabled } from "@/lib/storage-policy";
+import { createAlertSink } from "@/lib/ai-mcp/alert-delivery.ts";
 import { prepareUpload } from "@/lib/storage";
 
 // Remote MCP endpoint (Streamable HTTP, stateless, JSON responses).
@@ -41,7 +42,7 @@ export async function POST(req: Request) {
   const files = { enabled: () => storageEnabled(), prepareUpload: (type: string, size: number, name: string) => prepareUpload(type, size, name, false) };
   const { agent, token } = signedIn;
   const client = { ip: clientIp(req.headers), userAgent: req.headers.get("user-agent"), tokenId: token.id, oauthClientId: token.clientId };
-  const result = await handleMcpPost(body, agent, createAiService(store, undefined, { files, origin, client }));
+  const result = await handleMcpPost(body, agent, createAiService(store, undefined, { files, origin, client, alerts: createAlertSink() }));
   if (result.status === 202) return new Response(null, { status: 202, headers: CORS_HEADERS });
   return json(result.json, result.status);
 }

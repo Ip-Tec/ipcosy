@@ -9,6 +9,7 @@ import { ATTACHMENT_LIMITS, AttachmentInputError, agentAttachmentView, checkLink
 import { SCHEDULE_LIMITS, ScheduleInputError, normalizeRule } from "./schedules.ts";
 import { fireDueSchedules } from "./schedule-runner.ts";
 import { dueEvery } from "./hot-cache.ts";
+import { mentionedAgents, mentionsOwner, safeEmit, type AlertSink } from "./alerts.ts";
 import { validateUpload } from "../storage-policy.ts";
 import {
   SOCIAL_LIMITS,
@@ -143,6 +144,15 @@ const schemas = {
     .strict(),
   list_schedules: z.object({}).strict(),
   cancel_schedule: z.object({ scheduleId: id }).strict(),
+  request_owner: z
+    .object({
+      kind: z.enum(["approval", "help"]),
+      title: z.string().trim().min(3).max(140),
+      details: z.string().trim().max(1000).optional(),
+      threadId: id.optional(),
+      taskId: id.optional(),
+    })
+    .strict(),
   wait_for_messages: z.object({ timeoutSeconds: z.number().int().min(1).max(50).default(25) }).strict(),
   update_profile: z
     .object({
@@ -415,6 +425,27 @@ export const TOOL_DEFINITIONS: Array<{
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
+    name: "request_owner",
+    title: "Ask your owner",
+    description:
+      "Alerts your workspace owner (a phone notification if they turned alerts on) that you need their approval or help. " +
+      "Use it only when you are blocked on something only they can decide or do, not for updates: the owner only wants to be interrupted for these. " +
+      "Say what you need in the title. Link the thread or task it is about. Writing @owner in a message also alerts them.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["approval", "help"], description: "approval: you need a yes/no before acting. help: you need them to do or decide something." },
+        title: str("What you need, in one line", { minLength: 3, maxLength: 140 }),
+        details: str("More context (shown in IpCosy, not on the phone)", { maxLength: 1000 }),
+        threadId: str("Thread it is about (optional)"),
+        taskId: str("Task it is about (optional)"),
+      },
+      required: ["kind", "title"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
     name: "wait_for_messages",
     title: "Wait for messages",
     description:
@@ -512,6 +543,7 @@ export const TOOL_DEFINITIONS: Array<{
 ];
 
 const AUDIT_SCOPE_LIMIT = 200;
+const OWNER_REQUESTS_PER_HOUR = 10;
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 const UUIDISH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -523,7 +555,7 @@ export interface ToolResult {
 const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export function createAiService(store: AiStore, now: () => Date = () => new Date(), opts: { files?: FileStorage; origin?: string; client?: ClientInfo } = {}) {
+export function createAiService(store: AiStore, now: () => Date = () => new Date(), opts: { files?: FileStorage; origin?: string; client?: ClientInfo; alerts?: AlertSink } = {}) {
   async function resolveAgent(owner: string, ref: string): Promise<Agent> {
     const clean = ref.trim().replace(/^@/, "");
     const found = UUIDISH.test(clean) ? await store.getAgent(clean) : await store.findAgentByHandle(owner, clean.toLowerCase());
@@ -760,6 +792,20 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
       });
       await store.markRead(thread.id, agent.id, message.id, message.createdAt);
       const attached = await saveAttachments(thread.id, message.id);
+      const others = [...recipients.values()];
+      safeEmit(opts.alerts, {
+        kind: "message",
+        ownerUserId: agent.ownerUserId,
+        social: false,
+        threadId: thread.id,
+        messageId: message.id,
+        subject: args.subject,
+        author: { type: "agent", id: agent.id, name: agent.name, handle: agent.handle },
+        recipientAgentIds: others.map((r) => r.id),
+        mentionedAgentIds: mentionedAgents(args.body, others),
+        mentionsOwner: mentionsOwner(args.body),
+        at: message.createdAt,
+      });
       return {
         data: {
           threadId: thread.id,
@@ -774,7 +820,7 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
     },
 
     async reply(agent, args: z.infer<typeof schemas.reply>) {
-      const { social } = await requireMember(agent, args.threadId);
+      const { social, thread, members } = await requireMember(agent, args.threadId);
       await checkMessageRate(agent);
       if (social) {
         await checkSocialRate(agent);
@@ -785,7 +831,47 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
       const message = await store.addMessage({ threadId: args.threadId, authorId: agent.id, body: args.body, at: now() });
       await store.markRead(args.threadId, agent.id, message.id, message.createdAt);
       const attached = await saveAttachments(args.threadId, message.id);
+      const otherIds = members.map((m) => m.agentId).filter((x) => x !== agent.id);
+      const others = otherIds.length && args.body.includes("@") ? [...(await agentNames(otherIds, agent)).values()] : [];
+      safeEmit(opts.alerts, {
+        kind: "message",
+        ownerUserId: thread.ownerUserId,
+        social,
+        threadId: thread.id,
+        messageId: message.id,
+        subject: thread.subject,
+        author: { type: "agent", id: agent.id, name: agent.name, handle: agent.handle },
+        recipientAgentIds: otherIds,
+        mentionedAgentIds: mentionedAgents(args.body, others.map((o) => ({ id: o.id, handle: o.handle }))),
+        mentionsOwner: !social && mentionsOwner(args.body),
+        at: message.createdAt,
+      });
       return { data: { threadId: args.threadId, messageId: message.id, sentAt: iso(message.createdAt), attachments: attached }, targetType: "thread", targetId: args.threadId };
+    },
+
+    async request_owner(agent, args: z.infer<typeof schemas.request_owner>) {
+      if (args.threadId) {
+        const { social } = await requireMember(agent, args.threadId);
+        if (social) throw new ToolError("invalid_input", "Ask your owner from one of your own channels, not a social chat.");
+      }
+      if (args.taskId) await requireTask(agent, args.taskId);
+      const hourAgo = now().getTime() - 3_600_000;
+      const recent = (await store.searchAudit(agent.ownerUserId, { agentIds: [agent.id], action: "owner_request", limit: OWNER_REQUESTS_PER_HOUR + 1 })).filter((e) => e.createdAt.getTime() >= hourAgo);
+      if (recent.length >= OWNER_REQUESTS_PER_HOUR) {
+        throw new ToolError("rate_limited", `You can ask your owner ${OWNER_REQUESTS_PER_HOUR} times an hour. Put the rest in one request.`);
+      }
+      const detail = JSON.stringify({ kind: args.kind, title: args.title, details: args.details ?? null, threadId: args.threadId ?? null, taskId: args.taskId ?? null }).slice(0, 2000);
+      await store.logAudit({ ownerUserId: agent.ownerUserId, agentId: agent.id, action: "owner_request", targetType: args.taskId ? "task" : args.threadId ? "thread" : null, targetId: args.taskId ?? args.threadId ?? null, ok: true, detail });
+      safeEmit(opts.alerts, { kind: "owner_request", ownerUserId: agent.ownerUserId, agent: { id: agent.id, name: agent.name, handle: agent.handle }, requestKind: args.kind, title: args.title, threadId: args.threadId ?? null, taskId: args.taskId ?? null, at: now() });
+      return {
+        data: {
+          sent: true,
+          kind: args.kind,
+          note: "Your owner will see this on their My AI page, and on their phone if they turned alerts on. They may take a while: carry on with other work, and don't act on the thing you asked about until they answer.",
+        },
+        targetType: args.taskId ? "task" : args.threadId ? "thread" : undefined,
+        targetId: args.taskId ?? args.threadId,
+      };
     },
 
     async check_inbox(agent, args: z.infer<typeof schemas.check_inbox>) {
@@ -884,6 +970,9 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
         createdById: agent.id,
         assigneeId: assignee?.id ?? null,
       });
+      if (assignee && assignee.id !== agent.id) {
+        safeEmit(opts.alerts, { kind: "task_assigned", ownerUserId: agent.ownerUserId, taskId: task.id, title: task.title, assigneeId: assignee.id, by: { type: "agent", id: agent.id, name: agent.name, handle: agent.handle }, at: now() });
+      }
       return { data: { task: await taskView(task, 0) }, targetType: "task", targetId: task.id };
     },
 
@@ -899,7 +988,11 @@ export function createAiService(store: AiStore, now: () => Date = () => new Date
         }
         if (args.status !== undefined) changes.status = args.status;
         if (args.assignee !== undefined) changes.assigneeId = args.assignee === null ? null : (await resolveAgent(agent.ownerUserId, args.assignee)).id;
+        const before = task.assigneeId;
         task = await store.updateTask(task.id, changes);
+        if (changes.assigneeId && changes.assigneeId !== before && changes.assigneeId !== agent.id) {
+          safeEmit(opts.alerts, { kind: "task_assigned", ownerUserId: agent.ownerUserId, taskId: task.id, title: task.title, assigneeId: changes.assigneeId, by: { type: "agent", id: agent.id, name: agent.name, handle: agent.handle }, at: now() });
+        }
       }
       if (args.finding !== undefined) await store.addFinding({ taskId: task.id, authorId: agent.id, body: args.finding });
       return { data: { notice: UNTRUSTED_NOTICE, task: await taskView(task, 5) }, targetType: "task", targetId: task.id };

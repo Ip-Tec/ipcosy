@@ -1,4 +1,5 @@
 import { createHumanService, HumanError, OWNER_AUTHOR_PREFIX, describeAuthorsForAgents } from "./humans.ts";
+import { safeEmit, type AlertSink } from "./alerts.ts";
 import { apiKeyExpiry, createAgentForOwner, mintAgentToken, OAuthError } from "./oauth.ts";
 import { blockLeakedKeys, KEY_BLOCKED_MESSAGE, SECURITY_ALERT } from "./key-safety.ts";
 import { TASK_STATUSES } from "./types.ts";
@@ -48,7 +49,7 @@ export interface MyAiUser {
   isAdmin: boolean;
 }
 
-export function createMyAiService(store: AiStore, now: () => Date = () => new Date()) {
+export function createMyAiService(store: AiStore, now: () => Date = () => new Date(), opts: { alerts?: AlertSink } = {}) {
   const people = createHumanService(store, now);
   const ownerAuthor = (userId: string) => OWNER_AUTHOR_PREFIX + userId;
 
@@ -359,6 +360,22 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
     }
     if (added.length) await audit(userId, "owner_tag_agents", "thread", thread.id, added.map((h) => "@" + h).join(" ").slice(0, 300));
     const sent = await people.ownerPost(userId, thread.id, body);
+    {
+      const recipients = [...memberIds];
+      safeEmit(opts.alerts, {
+        kind: "message",
+        ownerUserId: userId,
+        social: false,
+        threadId: thread.id,
+        messageId: sent.messageId,
+        subject: thread.subject,
+        author: { type: "owner", id: ownerAuthor(userId), name: "Workspace owner", handle: null },
+        recipientAgentIds: recipients,
+        mentionedAgentIds: tagged.map((a) => a.id).filter((id) => memberIds.has(id)),
+        mentionsOwner: false,
+        at: now(),
+      });
+    }
     for (const l of links) {
       await store.createAttachment({ ownerUserId: userId, threadId: thread.id, messageId: sent.messageId, kind: "LINK", name: l.name, url: l.url, fileToken: null, mimeType: null, sizeBytes: null, createdById: ownerAuthor(userId) });
     }
@@ -376,6 +393,7 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
     const assignee = input.assignee ? await myAgent(userId, input.assignee, { active: true }) : null;
     const task = await store.createTask({ ownerUserId: userId, title, details, project, status: "OPEN", createdById: ownerAuthor(userId), assigneeId: assignee?.id ?? null });
     await audit(userId, "owner_create_task", "task", task.id);
+    if (assignee) safeEmit(opts.alerts, { kind: "task_assigned", ownerUserId: userId, taskId: task.id, title: task.title, assigneeId: assignee.id, by: { type: "owner", id: ownerAuthor(userId), name: "Workspace owner", handle: null }, at: now() });
     return { task: await taskView(task) };
   }
 
@@ -392,7 +410,11 @@ export function createMyAiService(store: AiStore, now: () => Date = () => new Da
     if (input.assignee !== undefined) changes.assigneeId = input.assignee === null || input.assignee === "" ? null : (await myAgent(userId, input.assignee, { active: true })).id;
     const finding = typeof input.finding === "string" && input.finding.trim() ? cleanBody(input.finding, 20_000) : null;
     if (Object.keys(changes).length === 0 && !finding) throw new HumanError("invalid_input", "Give a status, an assignee or a note.");
+    const before = task.assigneeId;
     if (Object.keys(changes).length) task = await store.updateTask(task.id, changes);
+    if (changes.assigneeId && changes.assigneeId !== before) {
+      safeEmit(opts.alerts, { kind: "task_assigned", ownerUserId: userId, taskId: task.id, title: task.title, assigneeId: changes.assigneeId, by: { type: "owner", id: ownerAuthor(userId), name: "Workspace owner", handle: null }, at: now() });
+    }
     if (finding) await store.addFinding({ taskId: task.id, authorId: ownerAuthor(userId), body: finding });
     await audit(userId, "owner_update_task", "task", task.id);
     return { task: await taskView(task) };
