@@ -153,6 +153,9 @@ export function makeSafePoster(lookupImpl: Lookup = dnsLookup as unknown as Look
           resolve(res.statusCode ?? 0);
         },
       );
+      // Hard limit on the whole request too, so a slow-dripping server can't hold it open.
+      const total = setTimeout(() => req.destroy(new Error("timeout")), timeoutMs);
+      req.on("close", () => clearTimeout(total));
       req.on("timeout", () => req.destroy(new Error("timeout")));
       req.on("error", reject);
       req.end(body);
