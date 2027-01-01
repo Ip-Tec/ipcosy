@@ -5,6 +5,7 @@ import { prisma } from "@ipcosy/db";
 import { captureMessageMetadata } from "@/lib/metadata";
 import { messageView } from "@/lib/message-view";
 import { notifyNewMessage } from "@/lib/notifications";
+import { queueChatPush } from "@/lib/chat-push-delivery";
 import { validateSharedCity } from "@/lib/shared-city";
 import { findGuest, findOrCreateGuest } from "@/lib/guest";
 
@@ -48,7 +49,10 @@ export async function POST(req: NextRequest) {
       await tx.chat.update({ where: { id: chat.id }, data: { updatedAt: new Date() } });
       return saved;
     });
-    await notifyNewMessage(chat.id, user.id, message.id, isAnonymous ? "Anonymous" : user.username || user.name || "A member", body.text || "Shared a file");
+    const senderName = isAnonymous ? "Anonymous" : user.username || user.name || "A member";
+    await notifyNewMessage(chat.id, user.id, message.id, senderName, body.text || "Shared a file");
+    // Phone alerts for people who turned them on; sent after this answer goes back.
+    queueChatPush({ chatId: chat.id, senderId: user.id, senderName, isAnonymous, text: body.text, hasFile: !!body.fileUrl });
     return NextResponse.json(messageView(message, user.id, false), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Chat message failed", error);

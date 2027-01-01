@@ -4,6 +4,7 @@ import { useAttachmentLimitText } from "./attachment-limits";
 import { useState, useRef, useEffect } from "react";
 import Image from "next/image";
 import { ArrowLeft, Copy, Ghost, Info, SendHorizontal, Share2, Shield, Trash2, X } from "lucide-react";
+import { ChatMuteButton } from "./chat-mute-button";
 import { toast } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AttachmentPicker } from "./attachment-picker";
@@ -240,6 +241,9 @@ export function ChatView({
               <h2 className="truncate font-bold leading-tight">{chatDisplayName}</h2>
               {subtitle && <p className="truncate text-xs text-muted">{subtitle}</p>}
             </div>
+            {selectedChat !== "mvp-lobby" && selectedChatInfo?.myRole && selectedChatInfo?.id === selectedChat && (
+              <ChatMuteButton key={selectedChat} chatId={selectedChat} initial={selectedChatInfo.myMute ?? null} />
+            )}
             {selectedChat !== "mvp-lobby" && selectedChatInfo?.myRole && (
               <button
                 type="button"

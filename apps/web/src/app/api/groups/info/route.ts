@@ -86,6 +86,13 @@ export async function GET(req: NextRequest) {
       joinCode: canSeeCode ? chat.joinCode : null,
       joinCodeExpiresAt: canSeeCode ? (chat as any).joinCodeExpiresAt : null,
       myRole: participant?.role || null,
+      // The caller's own mute for this chat (the bell in the chat header).
+      myMute: participant
+        ? {
+            muted: participant.isMuted && (!participant.mutedUntil || participant.mutedUntil > new Date()),
+            until: participant.isMuted && participant.mutedUntil && participant.mutedUntil > new Date() ? participant.mutedUntil.toISOString() : null,
+          }
+        : null,
       // The caller's own id, so the group screen can mark "you" in the member list.
       myUserId: participant ? userId : null,
       participants: chat.participants.map((p) => ({
