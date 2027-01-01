@@ -12,6 +12,7 @@ import { BackLink } from "@/components/back-link";
 import { APP_VERSION } from "@/lib/constants";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SupportModal } from "@/components/support-modal";
+import { ChatPushSettings } from "@/components/chat-push-settings";
 import {
   ArrowLeft,
   AtSign,
@@ -327,6 +328,9 @@ export default function SettingsPage() {
                   Turn on
                 </button>
               )}
+            </div>
+            <div className="px-4 pb-3">
+              <ChatPushSettings />
             </div>
           </Group>
 

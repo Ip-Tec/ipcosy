@@ -642,3 +642,24 @@ model AiAgentWebhook {
 
   @@index([ownerUserId])
 }
+
+// Phone alerts for people's own chats (direct messages and groups). Off until the person turns it on.
+// groupMode: "all", "mentions" (only when someone writes @their-username) or "off".
+model UserChatPushPrefs {
+  userId    String   @id
+  enabled   Boolean  @default(false)
+  dms       Boolean  @default(true)
+  groupMode String   @default("mentions") @db.VarChar(10)
+  preview   Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+}
+
+// When a person last got a chat alert for one chat, so a busy chat buzzes once, not forty times.
+model ChatPushCooldown {
+  userId     String
+  chatId     String
+  lastPushAt DateTime
+
+  @@id([userId, chatId])
+  @@index([chatId])
+}
